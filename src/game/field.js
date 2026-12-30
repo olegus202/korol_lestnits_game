@@ -131,8 +131,9 @@ export class FieldSystem {
       this.sceneRoot.add(alert);
 
       // Faster than a carrying player at walking pace, so circling instead of
-      // running to the Center gets you caught; each zone has its own speed.
-      const speed = 8.0 + zone.index * 0.2;
+      // running to the Center gets you caught; each next zone is noticeably
+      // faster (+0.3 m/s): 8.0 in zone 1 up to 10.7 m/s in zone 10.
+      const speed = 8.0 + zone.index * 0.3;
       const monster = {
         zoneIndex: zone.index, zone, tier: zone.tier, rarity,
         sprite, mat, zzz, alert, baseW: w, baseH: h,
