@@ -351,11 +351,40 @@ function onEntranceDecision(result) {
   if (!result.correct) player.shake(0.28);
 }
 
-// ---------------------------------------------------------------- ambience
+// ---------------------------------------------------------------- ambience & music
 function ambienceProfile() {
   if (!started) return 'none';
   if (currentLocation === 'field') return 'field';
   return 'indoor';
+}
+
+// Music playlist family: hub (calm/mysterious), field (quiet eerie ambience)
+// or chase (active track while escaping 0 IQ MONSTER with a box).
+function musicStateNow() {
+  if (!started || fatalShown) return 'none';
+  if (field && field.carried) {
+    const m = field.monsters?.[field.carried.zoneIndex];
+    if (m && (m.state === 'waking' || m.state === 'chasing')) return 'chase';
+  }
+  if (currentLocation === 'field') return 'field';
+  return 'hub';
+}
+
+// 0 while cutscenes/videos play, 0.45 in the pause menu, 1 during gameplay.
+function musicDuckNow() {
+  if (!started || fatalShown) return 0;
+  if (caughtLock || menus?.isCaughtOpen?.() || menus?.isVideoModalOpen?.()) return 0;
+  if (menus?.isPaused()) return 0.45;
+  return 1;
+}
+
+function updateMusicNow(dt) {
+  if (!audio) return;
+  try {
+    audio.setMusicState(musicStateNow());
+    audio.setMusicDuck(musicDuckNow());
+    audio.updateMusic(dt);
+  } catch { /* music must never break the game loop */ }
 }
 
 // ---------------------------------------------------------------- intro
@@ -1067,6 +1096,7 @@ function frame(now) {
     mp.tick(dt);
     syncMultiplayerVisuals(dt);
   }
+  updateMusicNow(dt);
 
   if (active) {
     const mult = settings.sens / 100;
@@ -1227,6 +1257,7 @@ function installDebugHooks() {
         upgrades: upgrades.debugState(),
         net: mp ? mp.getUiState() : null,
         remotes: remotePlayers ? remotePlayers.debugState() : [],
+        music: audio?.musicInfo ? audio.musicInfo() : null,
       };
     },
   };

@@ -9,6 +9,7 @@ import { loadPlayerName, savePlayerName, sanitizeName } from '../net/Multiplayer
 const DEFAULTS = {
   volume: 80,
   sfx: 80,
+  music: 65,
   ambience: true,
   sens: 100,
   pointerLock: true,
@@ -102,6 +103,7 @@ export class Menus {
       // settings
       setVolume: $('set-volume'), setVolumeOut: $('set-volume-out'),
       setSfx: $('set-sfx'), setSfxOut: $('set-sfx-out'),
+      setMusic: $('set-music'), setMusicOut: $('set-music-out'),
       setAmbience: $('set-ambience'),
       setSens: $('set-sens'), setSensOut: $('set-sens-out'),
       setPointerlock: $('set-pointerlock'),
@@ -127,6 +129,7 @@ export class Menus {
     return {
       volume: clamp(Number(this.el.setVolume.value) || 0, 0, 100),
       sfx: clamp(Number(this.el.setSfx.value) || 0, 0, 100),
+      music: clamp(Number(this.el.setMusic.value) || 0, 0, 100),
       ambience: this.el.setAmbience.checked,
       sens: clamp(Number(this.el.setSens.value) || 100, 20, 200),
       pointerLock: this.el.setPointerlock.checked,
@@ -141,6 +144,8 @@ export class Menus {
     this.el.setVolumeOut.textContent = `${s.volume}%`;
     this.el.setSfx.value = String(s.sfx);
     this.el.setSfxOut.textContent = `${s.sfx}%`;
+    this.el.setMusic.value = String(s.music);
+    this.el.setMusicOut.textContent = `${s.music}%`;
     this.el.setAmbience.checked = Boolean(s.ambience);
     this.el.setSens.value = String(s.sens);
     this.el.setSensOut.textContent = `${s.sens}%`;
@@ -153,6 +158,7 @@ export class Menus {
     this.audio.setSettings({
       volume: this.settings.volume / 100,
       sfx: this.settings.sfx / 100,
+      music: this.settings.music / 100,
       ambience: Boolean(this.settings.ambience),
     });
   }
@@ -188,7 +194,7 @@ export class Menus {
     this.el.reset.addEventListener('click', () => this._onResetClick());
 
     // settings inputs
-    for (const id of ['set-volume', 'set-sfx', 'set-sens']) {
+    for (const id of ['set-volume', 'set-sfx', 'set-music', 'set-sens']) {
       const input = $(id);
       input.addEventListener('input', () => {
         const out = $(`${id}-out`);

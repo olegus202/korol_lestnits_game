@@ -245,7 +245,25 @@ export class PlayerController {
     }
   }
 
-  _resolveHorizontal(px, pz, py) {
+  /** Would a player circle at (x, z, y) overlap any solid collider? */
+  _overlapsAny(x, z, py) {
+    const r = PLAYER.radius;
+    const footY = py + 0.12;
+    const headY = py + 1.66;
+    let hit = false;
+    this._forColliders((c) => {
+      if (hit || c.cameraOnly) return;
+      if (footY >= c.maxY || headY <= c.minY) return;
+      const nx = Math.max(c.minX, Math.min(c.maxX, x));
+      const nz = Math.max(c.minZ, Math.min(c.maxZ, z));
+      const dx = x - nx;
+      const dz = z - nz;
+      if (dx * dx + dz * dz < r * r - 1e-9) hit = true;
+    });
+    return hit;
+  }
+
+  _resolveHorizontal(px, pz, py, fromX = px, fromZ = pz) {
     let x = px, z = pz;
     const r = PLAYER.radius;
     const footY = py + 0.12;
@@ -266,15 +284,28 @@ export class PlayerController {
           x += (dx / d) * push;
           z += (dz / d) * push;
         } else {
-          // Center is inside the box: push out along the nearest face.
-          const dl = x - c.minX, dr = c.maxX - x, df = z - c.minZ, db = c.maxZ - z;
-          const m = Math.min(dl, dr, df, db);
-          if (m === dl) x = c.minX - r;
-          else if (m === dr) x = c.maxX + r;
-          else if (m === df) z = c.minZ - r;
-          else z = c.maxZ + r;
+          // Center is inside the box. Push out toward the side the player came
+          // from (never to the far side of a thin wall), falling back to the
+          // nearest face only when there is no usable "from" side.
+          if (fromX <= c.minX) x = c.minX - r;
+          else if (fromX >= c.maxX) x = c.maxX + r;
+          else if (fromZ <= c.minZ) z = c.minZ - r;
+          else if (fromZ >= c.maxZ) z = c.maxZ + r;
+          else {
+            const dl = x - c.minX, dr = c.maxX - x, df = z - c.minZ, db = c.maxZ - z;
+            const m = Math.min(dl, dr, df, db);
+            if (m === dl) x = c.minX - r;
+            else if (m === dr) x = c.maxX + r;
+            else if (m === df) z = c.minZ - r;
+            else z = c.maxZ + r;
+          }
         }
       });
+    }
+    // Final safety net: if the result still overlaps something (e.g. squeezed
+    // between two colliders), stay at the last valid position for this step.
+    if (this._overlapsAny(x, z, py) && !this._overlapsAny(fromX, fromZ, py)) {
+      return { x: fromX, z: fromZ };
     }
     return { x, z };
   }
@@ -330,7 +361,8 @@ export class PlayerController {
     if (ml > 0.9) { mdx *= 0.9 / ml; mdz *= 0.9 / ml; }
     const steps = Math.max(1, Math.ceil(Math.hypot(mdx, mdz) / SUBSTEP));
     for (let i = 0; i < steps; i++) {
-      const res = this._resolveHorizontal(this.x + mdx / steps, this.z + mdz / steps, this.y);
+      const fromX = this.x, fromZ = this.z;
+      const res = this._resolveHorizontal(fromX + mdx / steps, fromZ + mdz / steps, this.y, fromX, fromZ);
       this.x = res.x; this.z = res.z;
     }
     const kbDecay = Math.exp(-5.2 * dt);

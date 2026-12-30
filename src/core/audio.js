@@ -1,4 +1,25 @@
-// Procedural WebAudio sound effects + subtle room/field ambience. No audio files needed.
+// Procedural WebAudio sound effects + subtle room/field ambience, plus
+// background music playlists (CC0 tracks, see assets/music/CREDITS.md).
+const MUSIC_PLAYLISTS = {
+  // Hub / stairs / entrance / upgrades: calm, mysterious.
+  hub: [
+    { key: 'hub-mysterious', src: 'assets/music/hub-mysterious.mp3', gain: 0.55 },
+    { key: 'hub-tragic', src: 'assets/music/hub-tragic.mp3', gain: 0.60 },
+  ],
+  // Field without an active chase: quiet eerie ambience.
+  field: [
+    { key: 'field-creepy', src: 'assets/music/field-creepy-loop.mp3', gain: 1.35 },
+  ],
+  // Field while running away from 0 IQ MONSTER: active chase music.
+  chase: [
+    { key: 'chase-futuristic', src: 'assets/music/chase-futuristic.mp3', gain: 0.90 },
+    { key: 'chase-running', src: 'assets/music/chase-running.mp3', gain: 0.90 },
+    { key: 'chase-pursuit', src: 'assets/music/chase-pursuit.mp3', gain: 0.78 },
+  ],
+};
+const MUSIC_FADE_IN = 1.1;   // seconds from silence to full track level
+const MUSIC_FADE_OUT = 0.55; // seconds to fade a replaced track out
+
 export class AudioManager {
   constructor() {
     this.ctx = null;
@@ -6,11 +27,20 @@ export class AudioManager {
     this.sfxGain = null;
     this.ambGain = null;
     this.noiseBuffer = null;
-    this.settings = { volume: 0.8, sfx: 0.8, ambience: true };
+    this.settings = { volume: 0.8, sfx: 0.8, ambience: true, music: 0.65 };
     this.ambienceProfile = 'none';
     this._ambNodes = [];
     this._lastStep = 0;
     this._unlocked = false;
+    // music state
+    this._musicInit = false;
+    this._musicWanted = 'none';
+    this._musicDuck = 0;
+    this._musicDuckCur = 0;
+    this._musicActive = null;
+    this._musicFading = [];
+    this._musicRecords = new Map();
+    this._musicPick = { hub: -1, chase: -1 };
   }
 
   get unlocked() { return this._unlocked && this.ctx && this.ctx.state === 'running'; }
@@ -27,6 +57,7 @@ export class AudioManager {
     if (!this.ctx) this._create();
     if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
     this._unlocked = true;
+    this._retryMusicNow();
   }
 
   _create() {
@@ -55,7 +86,10 @@ export class AudioManager {
       }
       this.noiseBuffer = buf;
       // unlock on any subsequent interaction
-      const resume = () => { if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {}); };
+      const resume = () => {
+        if (this.ctx?.state === 'suspended') this.ctx.resume().catch(() => {});
+        this._retryMusicNow();
+      };
       window.addEventListener('pointerdown', resume, { passive: true });
       window.addEventListener('keydown', resume, { passive: true });
     } catch (err) {
@@ -215,6 +249,175 @@ export class AudioManager {
 
     this._ambNodes = nodes.map((n) => ({ node: n, layer: n === layer }));
     this._ambLayer = layer;
+  }
+
+  // ---------------- Music (hub / field / chase playlists) ----------------
+  _initMusic() {
+    if (this._musicInit) return;
+    this._musicInit = true;
+    try {
+      for (const [family, list] of Object.entries(MUSIC_PLAYLISTS)) {
+        list.forEach((track, index) => {
+          const el = new Audio();
+          el.preload = 'auto';
+          el.src = track.src;
+          el.loop = list.length === 1;
+          const rec = { family, index, track, audio: el, vol: 0, fading: false, failed: false, lastPlayTry: 0 };
+          el.addEventListener('ended', () => this._onMusicEnded(rec));
+          el.addEventListener('error', () => { rec.failed = true; });
+          this._musicRecords.set(`${family}:${index}`, rec);
+        });
+      }
+    } catch { /* music must never break the game */ }
+  }
+
+  /** Desired playlist family: 'none' | 'hub' | 'field' | 'chase'. */
+  setMusicState(state) {
+    const next = MUSIC_PLAYLISTS[state] ? state : 'none';
+    if (next === this._musicWanted) return;
+    this._musicWanted = next;
+    if (next !== 'none') this._initMusic();
+    this._updateMusicSelection();
+  }
+
+  /** Volume multiplier for menus/videos (1 = normal, 0 = silent, 0.45 = paused). */
+  setMusicDuck(duck) {
+    const d = Number(duck);
+    this._musicDuck = Number.isFinite(d) ? Math.max(0, Math.min(1, d)) : 1;
+  }
+
+  _musicRecord(family, index) {
+    return this._musicRecords.get(`${family}:${index}`) || null;
+  }
+
+  _pickMusicIndex(family) {
+    const list = MUSIC_PLAYLISTS[family] || [];
+    if (list.length <= 1) return 0;
+    if (family === 'chase') {
+      // Fresh random chase track each time, never the same twice in a row.
+      const prev = this._musicPick.chase;
+      let idx = Math.floor(Math.random() * list.length);
+      if (idx === prev) idx = (idx + 1) % list.length;
+      this._musicPick.chase = idx;
+      return idx;
+    }
+    this._musicPick[family] = (this._musicPick[family] + 1) % list.length;
+    return this._musicPick[family];
+  }
+
+  _startMusicRecord(rec) {
+    if (!rec) return;
+    try {
+      const fi = this._musicFading.indexOf(rec);
+      if (fi >= 0) this._musicFading.splice(fi, 1);
+      rec.fading = false; rec.failed = false; rec.vol = 0;
+      rec.audio.pause();
+      try { rec.audio.currentTime = 0; } catch { /* not loaded yet */ }
+      rec.audio.loop = (MUSIC_PLAYLISTS[rec.family]?.length || 1) === 1;
+      rec.audio.volume = 0;
+      const p = rec.audio.play();
+      rec.lastPlayTry = performance.now();
+      if (p && typeof p.catch === 'function') p.catch(() => { /* autoplay blocked; retried later */ });
+    } catch { /* ignore */ }
+  }
+
+  _stopMusicRecord(rec) {
+    try {
+      rec.audio.pause();
+      rec.audio.currentTime = 0;
+    } catch { /* ignore */ }
+    rec.vol = 0; rec.fading = false;
+  }
+
+  _updateMusicSelection() {
+    const family = this._musicWanted;
+    const active = this._musicActive;
+    if (active && active.family === family) return;
+    if (active) {
+      active.fading = true;
+      this._musicFading.push(active);
+      this._musicActive = null;
+    }
+    if (family === 'none') return;
+    const idx = this._pickMusicIndex(family);
+    const rec = this._musicRecord(family, idx);
+    if (!rec) return;
+    this._musicActive = rec;
+    this._startMusicRecord(rec);
+  }
+
+  _onMusicEnded(rec) {
+    if (this._musicActive !== rec) return;
+    const family = rec.family;
+    const list = MUSIC_PLAYLISTS[family] || [];
+    if (list.length <= 1) { this._startMusicRecord(rec); return; }
+    rec.vol = 0;
+    this._musicActive = null;
+    const idx = this._pickMusicIndex(family);
+    const next = this._musicRecord(family, idx);
+    if (!next) return;
+    this._musicActive = next;
+    this._startMusicRecord(next);
+  }
+
+  _retryMusicNow() {
+    const rec = this._musicActive;
+    if (!rec || !this._musicWanted || this._musicWanted === 'none') return;
+    if (!rec.audio.paused || rec.audio.error) return;
+    try {
+      rec.audio.volume = 0;
+      const p = rec.audio.play();
+      rec.lastPlayTry = performance.now();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* ignore */ }
+  }
+
+  /** Called every frame from the main loop: fades tracks and applies volumes. */
+  updateMusic(dt) {
+    if (!this._musicInit) return;
+    const step = Math.max(0, Math.min(0.1, dt || 0));
+    const dk = this._musicDuck;
+    this._musicDuckCur += (dk - this._musicDuckCur) * Math.min(1, step * 6);
+    if (Math.abs(this._musicDuckCur - dk) < 0.002) this._musicDuckCur = dk;
+    const base = this.settings.volume * this.settings.music * this._musicDuckCur;
+    const now = performance.now();
+    const apply = (rec) => {
+      let v = rec.vol * (rec.track.gain ?? 1) * base;
+      if (!Number.isFinite(v) || v < 0) v = 0;
+      if (v > 1) v = 1;
+      try {
+        if (Math.abs(rec.audio.volume - v) > 0.0015) rec.audio.volume = v;
+      } catch { /* ignore */ }
+    };
+    const active = this._musicActive;
+    if (active) {
+      active.vol = Math.min(1, active.vol + step / MUSIC_FADE_IN);
+      if (active.audio.paused && !active.failed && now - active.lastPlayTry > 900) this._retryMusicNow();
+      apply(active);
+    }
+    for (let i = this._musicFading.length - 1; i >= 0; i--) {
+      const rec = this._musicFading[i];
+      rec.vol = Math.max(0, rec.vol - step / MUSIC_FADE_OUT);
+      apply(rec);
+      if (rec.vol <= 0.001) {
+        this._stopMusicRecord(rec);
+        this._musicFading.splice(i, 1);
+      }
+    }
+  }
+
+  musicInfo() {
+    const a = this._musicActive;
+    return {
+      wanted: this._musicWanted,
+      family: a ? a.family : null,
+      key: a ? a.track.key : null,
+      paused: a ? a.audio.paused : null,
+      time: a ? Math.round(a.audio.currentTime * 100) / 100 : 0,
+      volume: a ? Math.round(a.audio.volume * 1000) / 1000 : 0,
+      duck: Math.round(this._musicDuckCur * 1000) / 1000,
+      fading: this._musicFading.map((r) => r.track.key),
+    };
   }
 
   _stopAmbience() {

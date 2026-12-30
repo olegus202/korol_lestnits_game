@@ -297,6 +297,10 @@ export function buildHubWorld(scene) {
     const deskMat = M.woodDesk;
     addBox(root, 25.0, 26.55, 0, 0.86, -1.0, 1.0, deskMat, { colliders, collide: true, tag: 'desk-base' });
     addBox(root, 24.8, 26.72, 0.86, 0.98, -2.35, 2.35, deskMat, { colliders, collide: true, tag: 'desk-top' });
+    // The desktop is a real standable surface: jumping onto it must land on
+    // the wood instead of falling into the narrow slot between the desk
+    // collider and the glass wall.
+    addFlatSurface(surfaces, 24.8, 26.72, -2.35, 2.35, 0.98, { tag: 'desk-top', checkpoint: false });
     // desk side drawers visual seams
     for (const sx of [25.45, 26.1]) {
       addBox(root, sx - 0.008, sx + 0.008, 0.05, 0.82, 0.995, 1.006, M.darkMetal);
@@ -365,8 +369,11 @@ export function buildHubWorld(scene) {
       });
       const glass = new THREE.Mesh(new THREE.PlaneGeometry(E.z1 - E.z0 - 0.4, 2.9), glassMat);
       glass.rotation.y = Math.PI / 2; glass.position.set(gx, 1.55, 0); root.add(glass);
-      // collision wall
-      colliders.push({ minX: gx - 0.12, maxX: gx + 0.12, minY: 0, maxY: h, minZ: E.z0, maxZ: E.z1, tag: 'glass-wall' });
+      // Collision wall: a single thick solid slab covering the whole partition
+      // from floor to ceiling. It overlaps the desktop edge (24.8..26.72) so
+      // there is no slot to squeeze through, and it cannot be jumped over
+      // (players jump ~1.2 m; the slab is 3.6 m tall).
+      colliders.push({ minX: 26.72, maxX: gx + 0.25, minY: 0, maxY: h, minZ: E.z0, maxZ: E.z1, tag: 'glass-wall' });
       // vertical frames
       for (const z of [E.z0 + 0.1, -4.3, -1.45, 1.45, 4.3, E.z1 - 0.1]) {
         addBox(root, gx - 0.06, gx + 0.06, 0, h, z - 0.055, z + 0.055, M.steel);

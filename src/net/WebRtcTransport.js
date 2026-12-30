@@ -14,7 +14,9 @@
 
 const CHANNEL_NAME = 'korol-lestnits-mp-v1';
 const SIGNAL_PREFIX = 'KL1:';
+const COMPACT_PREFIX = 'KL2:';
 const ICE_TIMEOUT_MS = 2800;
+const MAX_CANDIDATES = 8;
 
 // ---------------------------------------------------------------------------
 // Signaling code codec (JSON -> deflate-raw -> base64url)
@@ -61,7 +63,137 @@ async function inflateBytes(bytes) {
   return new Uint8Array(buf);
 }
 
+// --- Compact signaling (KL2) ------------------------------------------------
+// A WebRTC data-channel SDP is ~590 characters, but almost all of it is fixed
+// boilerplate. We keep only what is unique per connection (ICE credentials,
+// DTLS fingerprint, host candidates, setup role) and rebuild a minimal valid
+// SDP on the receiving side. This shrinks invite/answer codes from ~620 to
+// ~215 characters. Anything unusual (non-host/non-UDP candidates, other
+// fingerprint algorithms) falls back to the full SDP format (KL1).
+function hexToB64Url(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytesToB64Url(bytes);
+}
+
+function b64UrlToHex(str) {
+  const bytes = b64UrlToBytes(str);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+  return hex;
+}
+
+/** Pack SDP into the compact object, or return null when it is not a plain data-channel SDP. */
+function packSdpCompact(kind, sid, sdp) {
+  const data = { t: kind === 'offer' ? 'o' : 'a', s: String(sid || ''), u: '', p: '', f: '', c: [] };
+  let fingerprintAlgo = '';
+  let setup = '';
+  let sawApplication = false;
+  const lines = String(sdp || '').split(/\r?\n/);
+  for (const line of lines) {
+    if (line.startsWith('m=')) {
+      if (line.startsWith('m=application ') && line.includes('UDP/DTLS/SCTP') && line.includes('webrtc-datachannel')) sawApplication = true;
+      continue;
+    }
+    if (line.startsWith('a=ice-ufrag:')) data.u = line.slice(12).trim();
+    else if (line.startsWith('a=ice-pwd:')) data.p = line.slice(10).trim();
+    else if (line.startsWith('a=fingerprint:')) {
+      const value = line.slice(14).trim();
+      const sp = value.indexOf(' ');
+      if (sp <= 0) return null;
+      fingerprintAlgo = value.slice(0, sp).toLowerCase();
+      const hex = value.slice(sp + 1).replace(/:/g, '').toLowerCase();
+      if (!/^[0-9a-f]+$/.test(hex) || hex.length % 2 !== 0) return null;
+      data.f = hexToB64Url(hex);
+    } else if (line.startsWith('a=setup:')) setup = line.slice(8).trim();
+    else if (line.startsWith('a=candidate:')) {
+      const parts = line.slice(12).trim().split(/\s+/);
+      // foundation component transport priority address port typ type ...
+      if (parts.length < 8) return null;
+      const component = Number(parts[1]);
+      const transport = String(parts[2]).toLowerCase();
+      const priority = Number(parts[3]);
+      const address = parts[4];
+      const port = Number(parts[5]);
+      const typ = String(parts[7]).toLowerCase();
+      if (component !== 1 || transport !== 'udp' || typ !== 'host') return null;
+      if (!address || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
+      if (!Number.isFinite(priority) || priority < 0) return null;
+      if (data.c.length >= MAX_CANDIDATES) return null;
+      // Chrome hides LAN IPs behind an mDNS UUID hostname
+      // ("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.local"). Pack that 16-byte UUID
+      // as "@" + base64url to keep the code short.
+      const mdns = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.local$/i.exec(address);
+      const packedAddress = mdns ? '@' + hexToB64Url(mdns[1].replace(/-/g, '').toLowerCase()) : address;
+      data.c.push([packedAddress, port, Math.round(priority)]);
+    }
+  }
+  if (!sawApplication || !data.u || !data.p || !data.f || !data.c.length) return null;
+  if (fingerprintAlgo !== 'sha-256') return null;
+  if (setup && setup !== 'actpass' && setup !== 'active' && setup !== 'passive' && setup !== 'holdconn') return null;
+  if (data.u.length > 64 || data.p.length > 128 || data.f.length > 96 || data.s.length > 32) return null;
+  if (!/^[A-Za-z0-9+/_-]+$/.test(data.u) || !/^[A-Za-z0-9+/_-]+$/.test(data.p)) return null;
+  if (setup && setup !== (kind === 'offer' ? 'actpass' : 'active')) data.su = setup;
+  return data;
+}
+
+/** Rebuild a minimal data-channel SDP from the compact object. */
+function unpackSdpCompact(data) {
+  const kind = data.t === 'o' ? 'offer' : 'answer';
+  const setup = data.su || (kind === 'offer' ? 'actpass' : 'active');
+  const hex = b64UrlToHex(data.f);
+  if (hex.length !== 64) throw new Error('bad fingerprint');
+  const fingerprint = hex.toUpperCase().match(/../g).join(':');
+  const lines = [
+    'v=0',
+    'o=- 1 2 IN IP4 127.0.0.1',
+    's=-',
+    't=0 0',
+    'a=group:BUNDLE 0',
+    'a=extmap-allow-mixed',
+    'a=msid-semantic: WMS',
+    'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+    'c=IN IP4 0.0.0.0',
+  ];
+  data.c.forEach((cand, i) => {
+    if (!Array.isArray(cand) || cand.length < 3) throw new Error('bad candidate');
+    let address = String(cand[0]);
+    const port = Number(cand[1]);
+    const priority = Number(cand[2]);
+    if (address.startsWith('@')) {
+      const hex = b64UrlToHex(address.slice(1));
+      const g = hex.length === 32 ? hex.match(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/) : null;
+      if (!g) throw new Error('bad candidate');
+      address = `${g[1]}-${g[2]}-${g[3]}-${g[4]}-${g[5]}.local`;
+    }
+    if (!address || address.length > 120 || /[\r\n\s]/.test(address)) throw new Error('bad candidate');
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('bad candidate');
+    if (!Number.isFinite(priority) || priority < 0) throw new Error('bad candidate');
+    lines.push(`a=candidate:${i + 1} 1 udp ${Math.round(priority)} ${address} ${port} typ host`);
+  });
+  lines.push(
+    `a=ice-ufrag:${data.u}`,
+    `a=ice-pwd:${data.p}`,
+    'a=ice-options:trickle',
+    `a=fingerprint:sha-256 ${fingerprint}`,
+    `a=setup:${setup}`,
+    'a=mid:0',
+    'a=sctp-port:5000',
+    'a=max-message-size:262144',
+  );
+  return { t: kind, sid: String(data.s || ''), sdp: `${lines.join('\r\n')}\r\n` };
+}
+
 export async function encodeSignal(obj) {
+  // Compact path for regular offer/answer payloads.
+  if (obj && (obj.t === 'offer' || obj.t === 'answer') && obj.sdp && typeof obj.sdp === 'string') {
+    const compact = packSdpCompact(obj.t, obj.sid, obj.sdp);
+    if (compact) {
+      const bytes = new TextEncoder().encode(JSON.stringify(compact));
+      const packed = await deflateBytes(bytes);
+      if (packed) return COMPACT_PREFIX + bytesToB64Url(packed);
+    }
+  }
   const bytes = new TextEncoder().encode(JSON.stringify(obj));
   const packed = await deflateBytes(bytes);
   if (packed) return SIGNAL_PREFIX + bytesToB64Url(packed);
@@ -72,6 +204,16 @@ export async function decodeSignal(code) {
   const raw = String(code || '').trim().replace(/\s+/g, '');
   if (!raw) throw new Error('Код пустой.');
   try {
+    if (raw.startsWith(COMPACT_PREFIX)) {
+      const packed = b64UrlToBytes(raw.slice(COMPACT_PREFIX.length));
+      const bytes = await inflateBytes(packed);
+      const data = JSON.parse(new TextDecoder().decode(bytes));
+      if (!data || (data.t !== 'o' && data.t !== 'a') || typeof data.u !== 'string' || typeof data.p !== 'string'
+        || typeof data.f !== 'string' || !Array.isArray(data.c)) {
+        throw new Error('bad compact payload');
+      }
+      return unpackSdpCompact(data);
+    }
     if (raw.startsWith('KL1:')) {
       const packed = b64UrlToBytes(raw.slice(4));
       const bytes = await inflateBytes(packed);
