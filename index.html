@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="description" content="Король Лестниц — 3D-игра о краже коробок, лестницах, 0 IQ MONSTER и ночной смене." />
+  <meta name="theme-color" content="#0c0e12" />
+  <title>Король Лестниц</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2311141a'/%3E%3Cpath d='M14 46h10V36h10V26h10V16h8v12H42v10H32v10H14z' fill='%23ffcf4a'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas" aria-label="Игровой мир Король Лестниц"></canvas>
+
+    <!-- ======================= GAME HUD ======================= -->
+    <div id="hud" class="hud hidden" aria-live="off">
+      <div id="danger-vignette" class="danger-vignette"></div>
+      <div id="flash-layer" class="flash-layer"></div>
+
+      <!-- top-left location + stats -->
+      <section id="zone-badge" class="zone-badge">
+        <div class="zone-badge__icon" id="zone-icon">🏠</div>
+        <div class="zone-badge__text">
+          <div class="zone-badge__eyebrow" id="zone-eyebrow">ЛОКАЦИЯ</div>
+          <div class="zone-badge__title" id="zone-title">Центр</div>
+          <div class="zone-badge__sub" id="zone-sub">Безопасная зона</div>
+        </div>
+        <div class="zone-badge__stats" id="zone-stats">
+          <span title="Скорость">⚡ <b id="stat-speed">0</b></span>
+          <span title="Сила">💪 <b id="stat-strength">0</b></span>
+          <span title="Удача">🍀 <b id="stat-luck">0</b></span>
+        </div>
+      </section>
+
+      <!-- top-center field progress -->
+      <section id="field-progress" class="field-progress hidden">
+        <div class="field-progress__top">
+          <span id="field-progress-label">ПОЛЕ · СЕКЦИЯ 1/20</span>
+          <span id="field-progress-rarity" class="rarity-chip">Обычная</span>
+        </div>
+        <div class="field-progress__track" id="field-progress-track"></div>
+        <div class="field-progress__hint" id="field-progress-hint">Чем дальше секция — тем реже коробки и быстрее монстр</div>
+      </section>
+
+      <!-- top-center chase alert -->
+      <section id="chase-alert" class="chase-alert hidden">
+        <div class="chase-alert__icon">😱</div>
+        <div>
+          <div class="chase-alert__title" id="chase-title">0 IQ MONSTER ПРОСНУЛСЯ!</div>
+          <div class="chase-alert__sub" id="chase-sub">Беги в Центр! До монстра: 00 м</div>
+        </div>
+        <div class="chase-alert__meter"><i id="chase-meter-fill"></i></div>
+      </section>
+
+      <!-- top-right coins + pause -->
+      <section class="top-right">
+        <div class="coins-pill" id="coins-pill" title="Игровые монеты">
+          <span class="coin-icon">₽</span>
+          <span id="coins-value">0</span>
+          <span class="coin-label">монет</span>
+          <span id="coins-delta" class="coins-delta"></span>
+        </div>
+        <button class="icon-btn pause-btn" id="btn-pause" title="Пауза (Esc)" aria-label="Меню паузы">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="14" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>
+        </button>
+      </section>
+
+      <!-- hover info card for boxes / objects -->
+      <section id="hover-card" class="hover-card hidden"></section>
+
+      <!-- stairs floor strip -->
+      <section id="stairs-hud" class="stairs-hud hidden">
+        <div class="stairs-hud__title">ЛЕСТНИЦА</div>
+        <div id="stairs-floors" class="stairs-floors"></div>
+        <div class="stairs-hud__hint" id="stairs-hint">Продавай коробки у двери в конце коридора</div>
+      </section>
+
+      <!-- upgrades shop HUD -->
+      <section id="upgrades-hud" class="upgrades-hud hidden">
+        <div class="panel-heading">
+          <div>
+            <div class="eyebrow">ЗОНА ПРОКАЧКИ</div>
+            <h2>Прокачай себя</h2>
+          </div>
+          <div class="panel-heading__hint">Нажми на карточку или подойди к киоску и нажми <kbd>E</kbd></div>
+        </div>
+        <div id="upgrade-cards" class="upgrade-cards"></div>
+      </section>
+
+      <!-- entrance shift HUD -->
+      <section id="entrance-hud" class="entrance-hud hidden">
+        <aside class="entrance-list paper-panel" id="entrance-list-panel">
+          <div class="paper-panel__pin"></div>
+          <div class="paper-panel__head">
+            <div class="paper-panel__title">
+              <div class="eyebrow dark">СПИСОК НА СТОЛЕ</div>
+              <h3>Сотрудники смены</h3>
+            </div>
+            <div class="shift-counter"><span id="shift-number">#1</span><small id="shift-progress">0 / 15</small></div>
+            <button class="panel-toggle" id="shift-toggle" type="button" aria-expanded="true" aria-label="Свернуть список смены"><span class="panel-toggle__chev">▾</span></button>
+          </div>
+          <ul id="shift-list" class="shift-list"></ul>
+          <div class="paper-panel__note">Имя и кабинет должны совпадать с документом</div>
+        </aside>
+
+        <aside class="doc-panel" id="doc-panel">
+          <div class="doc-panel__head">
+            <span class="eyebrow">ДОКУМЕНТ СОТРУДНИКА</span>
+            <span class="doc-status" id="doc-status">Проверка</span>
+            <button class="panel-toggle" id="doc-toggle" type="button" aria-expanded="true" aria-label="Свернуть документ"><span class="panel-toggle__chev">▾</span></button>
+          </div>
+          <div class="doc-panel__body">
+            <div class="doc-photo-wrap">
+              <canvas id="doc-photo" width="256" height="300" aria-label="Фото из документа"></canvas>
+              <span class="doc-photo-label">ФОТО 3×4</span>
+            </div>
+            <div class="doc-fields">
+              <div class="doc-field"><small>ФИО</small><strong id="doc-name">—</strong></div>
+              <div class="doc-field"><small>КАБИНЕТ</small><strong id="doc-cabinet">—</strong></div>
+              <div class="doc-field"><small>ПРОПУСК</small><span>№ <b id="doc-pass">—</b></span></div>
+            </div>
+          </div>
+          <div class="doc-panel__hint">Сверь документ со списком, фото — с сотрудником за стеклом. Следи за поведением!</div>
+        </aside>
+
+        <div class="decision-bar" id="decision-bar">
+          <button class="decision-btn decision-btn--green" id="btn-admit" title="Допустить (F)" aria-label="Допустить">
+            <span class="decision-btn__key">F</span>
+            <span class="decision-btn__icon">✓</span>
+            <span class="decision-btn__text"><b>ЗЕЛЁНАЯ КНОПКА</b><small>Всё в порядке · налево</small></span>
+            <span class="decision-btn__short">ДА</span>
+          </button>
+          <div class="decision-bar__mid">
+            <div class="decision-feedback" id="decision-feedback">Сотрудник ждёт решения</div>
+          </div>
+          <button class="decision-btn decision-btn--red" id="btn-deny" title="Аномалия (R)" aria-label="Аномалия">
+            <span class="decision-btn__text"><b>КРАСНАЯ КНОПКА</b><small>Аномалия · направо</small></span>
+            <span class="decision-btn__icon">✕</span>
+            <span class="decision-btn__key">R</span>
+            <span class="decision-btn__short">НЕТ</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- contextual prompt -->
+      <div id="context-prompt" class="context-prompt hidden">
+        <span class="keycap">E</span>
+        <div class="context-prompt__text"><b id="prompt-title">Действие</b><small id="prompt-sub"></small></div>
+      </div>
+
+      <!-- inventory -->
+      <section id="inventory" class="inventory" aria-label="Инвентарь">
+        <div class="inventory__head">
+          <span class="inventory__icon" aria-hidden="true">📦</span>
+          <span class="inventory__title">ИНВЕНТАРЬ</span>
+          <span class="inventory__count"><b id="inventory-count">0</b> / 10</span>
+          <span class="inventory__value" id="inventory-hint">Коробки продаются на Лестнице</span>
+          <button class="inventory__toggle" id="inventory-toggle" type="button" aria-expanded="false" aria-label="Показать инвентарь">▾</button>
+        </div>
+        <div id="inventory-slots" class="inventory-slots"></div>
+      </section>
+
+      <!-- touch controls (shown on phones/tablets and after first touch) -->
+      <div id="touch-controls" class="touch-controls" aria-hidden="true">
+        <div id="touch-stick" class="touch-stick" aria-label="Виртуальный джойстик движения">
+          <div class="touch-stick__base" id="touch-stick-base">
+            <span class="touch-stick__ring"></span>
+            <span class="touch-stick__hint touch-stick__hint--up">▲</span>
+            <span class="touch-stick__hint touch-stick__hint--down">▼</span>
+            <span class="touch-stick__hint touch-stick__hint--left">◀</span>
+            <span class="touch-stick__hint touch-stick__hint--right">▶</span>
+            <div class="touch-stick__knob" id="touch-stick-knob"></div>
+          </div>
+        </div>
+        <div id="touch-actions" class="touch-actions">
+          <button id="touch-interact" class="touch-btn touch-btn--interact" type="button" aria-label="Взаимодействие">
+            <span class="touch-btn__icon">✋</span>
+            <span class="touch-btn__label">Действие</span>
+          </button>
+          <button id="touch-jump" class="touch-btn touch-btn--jump" type="button" aria-label="Прыжок">
+            <span class="touch-btn__icon">⤒</span>
+            <span class="touch-btn__label">Прыжок</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- toasts -->
+      <div id="toasts" class="toasts" aria-live="polite"></div>
+
+      <!-- controls reminder -->
+      <div class="controls-hint" id="controls-hint">
+        <span><kbd>WASD</kbd> бег</span><span><kbd>Space</kbd> прыжок</span><span><kbd>E</kbd> действие</span><span><kbd>Мышь</kbd>/<kbd>←</kbd><kbd>→</kbd> камера</span><span><kbd>Tab</kbd> курсор</span><span><kbd>Esc</kbd> пауза</span>
+      </div>
+    </div>
+
+    <!-- ======================= INTRO ======================= -->
+    <div id="intro" class="intro">
+      <div class="intro__stage" id="intro-stage"></div>
+      <div class="intro__loader" id="intro-loader">
+        <div class="intro__loader-logo">КОРОЛЬ ЛЕСТНИЦ</div>
+        <div class="intro__loader-bar"><i id="intro-loader-fill"></i></div>
+        <div class="intro__loader-text" id="intro-loader-text">Загрузка ресурсов…</div>
+      </div>
+      <button id="intro-unmute" class="intro__unmute hidden">🔇 Включить звук</button>
+      <div class="intro__credit" id="intro-credit"></div>
+    </div>
+
+    <!-- ======================= PAUSE MENU ======================= -->
+    <div id="pause-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="modal__backdrop" data-close-pause></div>
+      <div class="pause-window">
+        <header class="pause-window__head">
+          <div class="pause-logo"><span class="pause-logo__crown">♛</span> КОРОЛЬ ЛЕСТНИЦ</div>
+          <nav class="pause-tabs" id="pause-tabs">
+            <button class="pause-tab is-active" data-tab="main">Пауза</button>
+            <button class="pause-tab" data-tab="settings">Настройки</button>
+            <button class="pause-tab" data-tab="net">Сеть <span class="tab-badge tab-badge--net hidden" id="net-tab-badge">0</span></button>
+            <button class="pause-tab" data-tab="edits">Эдиты <span class="tab-badge" id="edits-tab-badge">1/4</span></button>
+            <button class="pause-tab" data-tab="help">Управление</button>
+          </nav>
+          <button class="icon-btn" id="pause-close" aria-label="Продолжить игру">✕</button>
+        </header>
+
+        <div class="pause-window__body">
+          <!-- MAIN TAB -->
+          <section class="pause-tab-panel is-active" data-panel="main">
+            <div class="pause-main-grid">
+              <div class="pause-hero">
+                <div class="eyebrow">ПЕРЕРЫВ</div>
+                <h1 id="pause-title">Игра на паузе</h1>
+                <p>Коробки не исчезнут. Монстры — тоже.</p>
+                <div class="pause-summary" id="pause-summary"></div>
+              </div>
+              <div class="pause-actions">
+                <button class="btn btn--primary btn--big" id="btn-resume">▶ Продолжить игру</button>
+                <button class="btn" data-goto-tab="settings">⚙ Настройки</button>
+                <button class="btn" data-goto-tab="net">🌐 Сетевая игра</button>
+                <button class="btn" id="btn-open-edits">🎬 Индекс эдитов</button>
+                <button class="btn" data-goto-tab="help">❔ Как играть</button>
+                <button class="btn btn--ghost-danger" id="btn-reset-progress">Сбросить прогресс</button>
+              </div>
+            </div>
+            <div class="pause-tips">
+              <div class="pause-tip"><b>1.</b> Возьми коробку на Поле и беги в Центр, пока 0 IQ MONSTER не догнал.</div>
+              <div class="pause-tip"><b>2.</b> Продай коробки на Лестнице — чем выше этаж, тем больше множитель.</div>
+              <div class="pause-tip"><b>3.</b> В Зоне входа проверяй документы и вовремя жми зелёную или красную кнопку.</div>
+            </div>
+          </section>
+
+          <!-- SETTINGS TAB -->
+          <section class="pause-tab-panel" data-panel="settings">
+            <div class="settings-grid">
+              <div class="settings-card">
+                <h3>Звук</h3>
+                <label class="setting-row">
+                  <span><b>Общая громкость</b><small>Звуки игры и видео</small></span>
+                  <input type="range" id="set-volume" min="0" max="100" step="1" value="80" />
+                  <output id="set-volume-out">80%</output>
+                </label>
+                <label class="setting-row">
+                  <span><b>Эффекты</b><small>Шаги, монеты, кнопки</small></span>
+                  <input type="range" id="set-sfx" min="0" max="100" step="1" value="80" />
+                  <output id="set-sfx-out">80%</output>
+                </label>
+                <label class="setting-row setting-row--inline">
+                  <span><b>Фоновая атмосфера</b><small>Гул подъезда и ветер Поля</small></span>
+                  <input type="checkbox" id="set-ambience" class="switch" checked />
+                </label>
+              </div>
+              <div class="settings-card">
+                <h3>Управление и камера</h3>
+                <label class="setting-row">
+                  <span><b>Чувствительность мыши</b><small>Скорость поворота камеры</small></span>
+                  <input type="range" id="set-sens" min="20" max="200" step="5" value="100" />
+                  <output id="set-sens-out">100%</output>
+                </label>
+                <label class="setting-row setting-row--inline">
+                  <span><b>Захват мыши</b><small>Клик по миру прячет курсор</small></span>
+                  <input type="checkbox" id="set-pointerlock" class="switch" checked />
+                </label>
+                <label class="setting-row setting-row--inline">
+                  <span><b>Подсказки управления</b><small>Строка подсказок внизу</small></span>
+                  <input type="checkbox" id="set-hints" class="switch" checked />
+                </label>
+              </div>
+              <div class="settings-card">
+                <h3>Графика</h3>
+                <label class="setting-row">
+                  <span><b>Качество</b><small>Свечение и разрешение</small></span>
+                  <select id="set-quality">
+                    <option value="high">Высокое</option>
+                    <option value="medium">Среднее</option>
+                    <option value="low">Низкое</option>
+                  </select>
+                </label>
+                <label class="setting-row setting-row--inline">
+                  <span><b>Полный экран</b><small>Развернуть игру на весь экран</small></span>
+                  <button class="btn btn--small" id="btn-fullscreen">На весь экран</button>
+                </label>
+                <div class="settings-note">Настройки сохраняются в браузере. Прогресс тоже.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- NETWORK TAB -->
+          <section class="pause-tab-panel" data-panel="net">
+            <div class="net-head">
+              <div>
+                <div class="eyebrow">СЕТЕВАЯ ИГРА · БЕЗ СЕРВЕРОВ И СТОРОННИХ САЙТОВ</div>
+                <h2>Играть вместе</h2>
+                <p>Общее на всех — только Поле: коробки, 0 IQ MONSTER, погони и доставка. Монеты, инвентарь, прокачки, эдиты и Зона входа остаются личными у каждого игрока и сохраняются в его браузере.</p>
+              </div>
+              <label class="net-name">
+                <span>Твоё имя в сети</span>
+                <input type="text" id="net-name" maxlength="18" autocomplete="off" spellcheck="false" placeholder="Игрок" />
+              </label>
+            </div>
+            <div id="net-root" class="net-root"></div>
+          </section>
+
+          <!-- EDITS TAB -->
+          <section class="pause-tab-panel" data-panel="edits">
+            <div class="edits-head">
+              <div>
+                <div class="eyebrow">ИНДЕКС ПРОСМОТРЕННЫХ ЭДИТОВ</div>
+                <h2>Коллекция «За гранью»</h2>
+                <p>Попадись 0 IQ MONSTER — и получишь случайный эдит. Некоторые уже открыты, остальные ждут в темноте.</p>
+              </div>
+              <div class="edits-summary"><b id="edits-viewed-count">1</b><span>/ <span id="edits-total-count">4</span> открыто</span></div>
+            </div>
+            <div id="edits-grid" class="edits-grid"></div>
+          </section>
+
+          <!-- HELP TAB -->
+          <section class="pause-tab-panel" data-panel="help">
+            <div class="help-grid">
+              <div class="help-card">
+                <h3>Управление</h3>
+                <ul class="key-list">
+                  <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>бег относительно камеры</span></li>
+                  <li><kbd>Мышь</kbd><span>вращение камеры (клик — захват мыши)</span></li>
+                  <li><kbd>←</kbd><kbd>→</kbd><span>поворот камеры с клавиатуры</span></li>
+                  <li><kbd>Space</kbd><span>прыжок (нужен на Паркурных этажах)</span></li>
+                  <li><kbd>E</kbd><span>взять коробку / продать / купить прокачку</span></li>
+                  <li><kbd>F</kbd> / <kbd>R</kbd><span>зелёная / красная кнопка в Зоне входа</span></li>
+                  <li><kbd>Tab</kbd><span>освободить или снова захватить мышь (для кнопок интерфейса)</span></li>
+                  <li><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>быстрая покупка прокачек в комнате Прокачек</span></li>
+                  <li><kbd>Esc</kbd> / <kbd>P</kbd><span>пауза и настройки</span></li>
+                  <li><kbd>📱</kbd><span>телефон/планшет: левый джойстик — бег, свайп по экрану — камера, кнопки «Действие» и «Прыжок»</span></li>
+                </ul>
+              </div>
+              <div class="help-card">
+                <h3>Как играть</h3>
+                <ol class="help-steps">
+                  <li><b>Поле.</b> 10 зон — по одной на каждую редкость. В каждой зоне спит свой 0 IQ MONSTER (в дальней части зоны, но чуть ближе к её началу), а коробки появляются в случайных местах зоны. Возьми коробку — монстр проснётся. Донеси добычу до Центра: коробка отправится в инвентарь (до 10 штук).</li>
+                  <li><b>Таймер коробки.</b> У каждой коробки на Поле свой запас времени — от 5 до 15 минут в зависимости от редкости. Не успел украсть — коробка обновится.</li>
+                  <li><b>Лестница.</b> 5 этажей. Дверь в конце коридора продаёт все коробки: чем выше этаж, тем выше множитель. Сила открывает доступ к верхним этажам, ловкость и прыжки — к паркуру.</li>
+                  <li><b>Зона входа.</b> Смена — 15 человек. Сверяй имя и кабинет со списком на столе, фото — с сотрудником, следи за странностями. Верно: +5 монет (удача слегка увеличивает). Ошибка: −10 монет.</li>
+                  <li><b>Прокачки.</b> Скорость помогает убегать на Поле, сила открывает редкие коробки и этажи, удача повышает цену продажи, шанс редких коробок и награду за смену.</li>
+                </ol>
+              </div>
+              <div class="help-card help-card--net">
+                <h3>Сетевая игра (без серверов и сторонних сайтов)</h3>
+                <ul class="key-list">
+                  <li><kbd>Сеть</kbd><span>в меню паузы → вкладка «Сеть» → впиши имя</span></li>
+                  <li><kbd>Вкладки</kbd><span>«Создать игру» в одной вкладке этого браузера, «Найти игру» — во второй. Коды не нужны.</span></li>
+                  <li><kbd>По коду</kbd><span>хост: «Создать комнату по коду» → «Создать код-приглашение» и отправь код другу; гость: «Присоединиться по коду» → вставь приглашение → «Создать код-ответ» и отправь ответ хосту; хост вставляет ответ и жмёт «Подключить друга». Подходит для разных браузеров на одном ПК и устройств в одной Wi-Fi / локальной сети.</span></li>
+                  <li><kbd>Общее</kbd><span>только Поле: коробки, 0 IQ MONSTER, погони, возрождения и аватары игроков (до 8 человек). Пока у хоста открыто меню — Поле замирает для всех.</span></li>
+                  <li><kbd>Личное</kbd><span>монеты, инвентарь, прокачки, эдиты и смена в Зоне входа у каждого свои и сохраняются в его браузере.</span></li>
+                </ul>
+              </div>
+              <div class="help-card help-card--rarities">
+                <h3>Редкости коробок</h3>
+                <div id="help-rarities" class="help-rarities"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= GENERIC VIDEO MODAL (edits from index) ======================= -->
+    <div id="video-modal" class="video-modal hidden" role="dialog" aria-modal="true">
+      <div class="video-modal__backdrop" data-close-video></div>
+      <div class="video-modal__window">
+        <header class="video-modal__head">
+          <div>
+            <div class="eyebrow" id="video-modal-eyebrow">ЭДИТ</div>
+            <h2 id="video-modal-title">Название</h2>
+          </div>
+          <button class="icon-btn" id="video-modal-close" aria-label="Закрыть">✕</button>
+        </header>
+        <div class="video-modal__player">
+          <video id="video-modal-player" controls playsinline preload="metadata"></video>
+        </div>
+        <footer class="video-modal__foot">
+          <span id="video-modal-caption"></span>
+          <button class="btn btn--primary" id="video-modal-done">Готово</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- ======================= CAUGHT CUTSCENE ======================= -->
+    <div id="caught-overlay" class="caught-overlay hidden" role="dialog" aria-modal="true">
+      <div class="caught-overlay__noise"></div>
+      <div class="caught-overlay__top">
+        <div class="caught-badge">ТЕБЯ ПОЙМАЛИ</div>
+        <div class="caught-title" id="caught-title">0 IQ MONSTER поставил эдит</div>
+        <div class="caught-sub" id="caught-sub">Коробка осталась на Поле. Зато в коллекции новый эдит!</div>
+      </div>
+      <div class="caught-overlay__player">
+        <video id="caught-video" playsinline preload="auto"></video>
+        <div class="caught-overlay__video-actions">
+          <button class="btn btn--primary" id="caught-continue" disabled>Продолжить ▶</button>
+          <button class="btn btn--dark" id="caught-open-index" disabled>Индекс эдитов</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================= FATAL ERROR ======================= -->
+    <div id="fatal" class="fatal hidden">
+      <div class="fatal__card">
+        <div class="fatal__crown">♛</div>
+        <h1>Не удалось запустить игру</h1>
+        <p id="fatal-text">Проверь, что игра открыта через локальный сервер (start.bat), а не как file://.</p>
+        <pre id="fatal-detail"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Classic-script guard: ES modules cannot load from file:// in most browsers.
+    if (location.protocol === 'file:') {
+      window.addEventListener('DOMContentLoaded', function () {
+        var fatal = document.getElementById('fatal');
+        var intro = document.getElementById('intro');
+        var detail = document.getElementById('fatal-detail');
+        if (intro) intro.classList.add('hidden');
+        if (fatal) fatal.classList.remove('hidden');
+        if (detail) detail.textContent = 'Открыт файл: ' + location.href + '\nЗапусти start.bat (или: node server.mjs) и открой http://localhost:5173';
+      });
+    }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
