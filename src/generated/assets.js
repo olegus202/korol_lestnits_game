@@ -68,6 +68,13 @@ const ASSETS = {
       "original": "0_IQ_MONSTER\\IMG_20261229_125306.jpg",
       "width": 328,
       "height": 720
+    },
+    {
+      "id": "monster-10",
+      "src": "assets/generated/monsters/monster-10.jpg",
+      "original": "0_IQ_MONSTER\\IMG_20261230_183117.jpg",
+      "width": 540,
+      "height": 720
     }
   ],
   "edits": [
