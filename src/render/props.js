@@ -71,11 +71,20 @@ export function createHangingBulb({
 // Cardboard boxes
 // ---------------------------------------------------------------------------
 let _cardboardMat = null;
+let _cardboardTopMat = null;
 export function getCardboardMaterial() {
   if (!_cardboardMat) {
     _cardboardMat = new THREE.MeshStandardMaterial({ map: cardboardTexture(), roughness: 0.84, metalness: 0.02 });
   }
   return _cardboardMat;
+}
+function getCardboardTopMaterial() {
+  if (!_cardboardTopMat) {
+    _cardboardTopMat = new THREE.MeshStandardMaterial({
+      map: cardboardTexture(5, { tape: false }), roughness: 0.84, metalness: 0.02,
+    });
+  }
+  return _cardboardTopMat;
 }
 
 export function createBoxModel(tier, { scale = 1, carried = false } = {}) {
@@ -83,7 +92,12 @@ export function createBoxModel(tier, { scale = 1, carried = false } = {}) {
   const group = new THREE.Group();
   const s = scale * (0.94 + tier * 0.022);
   const baseGeo = new THREE.BoxGeometry(0.84, 0.62, 0.72);
-  const base = new THREE.Mesh(baseGeo, getCardboardMaterial());
+  // BoxGeometry face order: +x, -x, +y (top), -y, +z, -z. The top face uses a
+  // plain cardboard material without the parcel tape strip.
+  const sideMat = getCardboardMaterial();
+  const base = new THREE.Mesh(baseGeo, [
+    sideMat, sideMat, getCardboardTopMaterial(), sideMat, sideMat, sideMat,
+  ]);
   base.position.y = 0.31;
   group.add(base);
   // top flaps slightly open
@@ -95,14 +109,11 @@ export function createBoxModel(tier, { scale = 1, carried = false } = {}) {
     flap.rotation.z = side * 0.42;
     group.add(flap);
   }
-  // rarity band / tape
+  // rarity bands on the front/back (no tape strip across the top)
   const bandMat = new THREE.MeshStandardMaterial({
     color: rarity.hex, roughness: 0.38, metalness: tier >= 7 ? 0.55 : 0.18,
     emissive: rarity.hex, emissiveIntensity: 0.42 + tier * 0.035,
   });
-  const bandTop = new THREE.Mesh(new THREE.BoxGeometry(0.87, 0.055, 0.17), bandMat);
-  bandTop.position.set(0, 0.625, 0);
-  group.add(bandTop);
   const bandFront = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.64, 0.025), bandMat);
   bandFront.position.set(0, 0.31, 0.365);
   group.add(bandFront);

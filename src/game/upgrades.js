@@ -15,6 +15,10 @@ const PANEL_W = 2.15;
 const PANEL_H = 1.15;
 const PANEL_Y = 1.42;
 
+// Visual order of the upgrade cards in the HUD: Luck, Strength, Speed.
+// Keys, kiosks and prices keep their original bindings (1 = speed, 2 = strength, 3 = luck).
+const CARD_ORDER = ['luck', 'strength', 'speed'];
+
 const DESCRIPTIONS = {
   speed: (state) => {
     const cur = getPlayerSpeed(state.data);
@@ -173,7 +177,7 @@ export class UpgradesSystem {
 
   _buildCardsDom() {
     this.el.cards.innerHTML = '';
-    for (const key of UPGRADE_KEYS) {
+    for (const key of CARD_ORDER) {
       const def = UPGRADE_DEFS[key];
       const card = document.createElement('div');
       card.className = 'upgrade-card';

@@ -240,8 +240,8 @@ export function metalPlateTexture(base = '#68717c', seed = 4, repeat = null) {
   return tex;
 }
 
-export function cardboardTexture(seed = 5) {
-  const key = `cardboard:${seed}`;
+export function cardboardTexture(seed = 5, { tape = true } = {}) {
+  const key = `cardboard:${seed}:${tape ? 'tape' : 'plain'}`;
   if (texCache.has(key)) return texCache.get(key);
   const { canvas, ctx } = makeCanvas(256, 256);
   const rng = new RNG(seed);
@@ -253,9 +253,11 @@ export function cardboardTexture(seed = 5) {
     ctx.fillRect(rng.range(0, 250), rng.range(0, 250), rng.range(8, 36), rng.range(1, 2.5));
   }
   ctx.strokeStyle = 'rgba(70, 40, 14, 0.28)'; ctx.lineWidth = 3; ctx.strokeRect(2, 2, 252, 252);
-  // parcel tape strip
-  ctx.fillStyle = 'rgba(238, 218, 178, 0.38)'; ctx.fillRect(104, 0, 48, 256);
-  ctx.fillStyle = 'rgba(255, 244, 220, 0.25)'; ctx.fillRect(108, 0, 10, 256);
+  if (tape) {
+    // parcel tape strip (not used on the top face of the box model)
+    ctx.fillStyle = 'rgba(238, 218, 178, 0.38)'; ctx.fillRect(104, 0, 48, 256);
+    ctx.fillStyle = 'rgba(255, 244, 220, 0.25)'; ctx.fillRect(108, 0, 10, 256);
+  }
   const tex = finishTexture(canvas, { repeat: null, srgb: true });
   texCache.set(key, tex);
   return tex;
