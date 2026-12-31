@@ -1,34 +1,42 @@
 // Serverless multiplayer controller.
 //
-// Topology: host-authoritative star. One player hosts a room (their browser
-// owns the shared Field: boxes, monsters, chases, respawns), guests connect to
-// the host through BroadcastChannel (same browser tabs), through a WebRTC
-// DataChannel established with one short room code (auto signaling over public
-// MQTT brokers), or with manual copy-paste invite/answer codes as a fallback.
+// Topology: host-relayed star. One player hosts a room and relays player
+// avatars and gift messages; guests connect through BroadcastChannel (same
+// browser tabs), through a WebRTC DataChannel established with one short room
+// code (auto signaling over public MQTT brokers), or with manual copy-paste
+// invite/answer codes as a fallback.
+//
+// Field gameplay (boxes, 0 IQ MONSTERs, chases, respawns) and the Stairs
+// (running, parkour, obstacles, biology teacher) are simulated locally by each
+// player, so a slow internet connection or a paused host never freezes them.
+// Over the network only player avatars (position/name/hoodie/carried box),
+// room presence and gift offers travel.
+//
 // Multiplayer look: the host wears no hoodie (white shirt); guests get hoodies
 // by join order — guest 1 red, guest 2 green, etc. (16 Minecraft-like colors).
+// Gifts: a player can offer one of their boxes or coins; the recipient confirms
+// or declines; the host relays guest-to-guest gift messages.
 //
-// Everything personal stays local: coins, inventory, upgrades, edits and the
-// Entrance shift are saved in each player's own localStorage. Over the network
-// only the shared world (Field snapshot + player positions/names/animations)
-// and Field intents/events travel.
-//
-// Wire protocol (NET_PROTOCOL_VERSION):
-//   guest -> host : HELLO, PSTATE, PICKUP_REQ, DROP_REQ, BYE
-//   host -> guest : WELCOME, STATE, PICKUP_OK, PICKUP_DENY, CAUGHT_TO,
-//                   DELIVERED_TO, CARRY_CLEARED, REJECT, HOST_CLOSING
+// Wire protocol (NET_PROTOCOL_VERSION = 2):
+//   guest -> host : HELLO, PSTATE, BYE, GIFT_* (to host or relayed via host)
+//   host -> guest : WELCOME, STATE, REJECT, HOST_CLOSING, GIFT_*
 import { NET_PROTOCOL_VERSION } from './NetworkAdapter.js';
 import {
   BroadcastHostTransport, BroadcastGuestTransport,
   WebRtcHostTransport, WebRtcGuestTransport,
   AutoWebRtcHostTransport, AutoWebRtcGuestTransport,
+  randomId,
 } from './WebRtcTransport.js';
 import { HOODIES, getGuestHoodieKey } from '../core/rules.js';
+import { RARITIES } from '../core/constants.js';
 import { normalizeRoomCode } from './MqttSignaling.js';
 
 const TICK_INTERVAL = 1 / 12;
 const NAME_KEY = 'korol-lestnits-name-v1';
 const MAX_PLAYERS = 8;
+const GIFT_TTL_MS = 60000;
+const MAX_GIFT_AMOUNT = 100000000;
+const MAX_PENDING_GIFTS = 16;
 
 const round2 = (v) => Math.round(v * 100) / 100;
 const round3 = (v) => Math.round(v * 1000) / 1000;
@@ -104,6 +112,34 @@ function sanitizeGuestPState(msg) {
   };
 }
 
+const GIFT_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+
+function cleanGiftItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    tier: clampInt(raw.tier, 0, 0, RARITIES.length - 1),
+    upgraded: Boolean(raw.upgraded),
+    zone: clampInt(raw.zone, 1, 1, 10),
+  };
+}
+
+function cleanGiftCore(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const gid = String(raw.gid || '');
+  if (!GIFT_ID_RE.test(gid)) return null;
+  if (raw.kind === 'money') {
+    const amount = Math.floor(Number(raw.amount));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_GIFT_AMOUNT) return null;
+    return { gid, kind: 'money', amount };
+  }
+  if (raw.kind === 'box') {
+    const item = cleanGiftItem(raw.item);
+    if (!item) return null;
+    return { gid, kind: 'box', item };
+  }
+  return null;
+}
+
 function normalizePublicPlayer(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '');
@@ -154,7 +190,10 @@ export class MultiplayerController {
     this.roomCode = '';
     this.error = '';
     this.busy = false;
+    this.incomingGifts = new Map(); // gid -> incoming gift offer
+    this.outgoingGifts = new Map(); // gid -> outgoing gift offer (with escrow)
     this._tickAcc = 0;
+    this._giftAcc = 0;
     this._joinToken = 0;
   }
 
@@ -446,6 +485,17 @@ export class MultiplayerController {
       return;
     }
     const t = this.transport;
+    // Withdraw pending gift offers before closing so recipients drop them.
+    for (const offer of this.outgoingGifts.values()) {
+      if (offer.status !== 'pending') continue;
+      try {
+        if (prevRole === 'host') {
+          t?.sendTo?.(offer.toId, { t: 'GIFT_CANCEL', gid: offer.gid, toId: offer.toId, fromId: this.hostId });
+        } else if (prevRole === 'guest') {
+          t?.send?.({ t: 'GIFT_CANCEL', gid: offer.gid, toId: offer.toId });
+        }
+      } catch { /* ignore */ }
+    }
     if (prevRole === 'host') {
       try { t?.broadcast?.({ t: 'HOST_CLOSING' }); } catch { /* ignore */ }
       for (const peer of [...this.peers.values()]) {
@@ -505,6 +555,12 @@ export class MultiplayerController {
     return MAX_PLAYERS - 1;
   }
 
+  _hostValidIds() {
+    const ids = new Set([this.hostId]);
+    for (const p of this.peers.values()) if (p.joined) ids.add(p.id);
+    return ids;
+  }
+
   _onHostPeerOpen(peerId) {
     if (this.role !== 'host') return;
     if (!this.peers.has(peerId)) this.peers.set(peerId, { id: peerId, name: '', joined: false, state: null });
@@ -521,8 +577,9 @@ export class MultiplayerController {
     if (peer.joined) {
       try { this.handlers.onPeerLeft?.(peerId, peer.name); } catch { /* ignore */ }
       this.handlers.onNotice?.(`${peer.name || 'Игрок'} вышел из игры.`, 'info');
-      this._hostBroadcastNow();
     }
+    this._syncGiftPeers(this._hostValidIds());
+    if (peer.joined) this._hostBroadcastNow();
     this._emit();
   }
 
@@ -604,6 +661,66 @@ export class MultiplayerController {
         this._onHostPeerClose(peerId);
         break;
       }
+      case 'GIFT_OFFER': {
+        const core = cleanGiftCore(msg);
+        if (!core) break;
+        const targetId = String(msg.toId || '');
+        if (!targetId || targetId === peerId) break;
+        const relayed = {
+          t: 'GIFT_OFFER', gid: core.gid, toId: targetId,
+          fromId: peerId, fromName: peer.name,
+          kind: core.kind,
+        };
+        if (core.kind === 'money') relayed.amount = core.amount;
+        else relayed.item = core.item;
+        if (targetId === this.hostId) {
+          this._receiveGiftOffer(relayed);
+        } else if (this.peers.has(targetId) && this.peers.get(targetId)?.joined) {
+          this.transport?.sendTo?.(targetId, relayed);
+        } else {
+          this.transport?.sendTo?.(peerId, {
+            t: 'GIFT_RESPONSE', gid: core.gid, fromId: targetId, toId: peerId,
+            accept: false, reason: 'left',
+          });
+        }
+        break;
+      }
+      case 'GIFT_RESPONSE': {
+        const gid = String(msg.gid || '');
+        const targetId = String(msg.toId || '');
+        if (!gid || !targetId) break;
+        const relayed = {
+          t: 'GIFT_RESPONSE', gid, fromId: peerId, toId: targetId,
+          accept: Boolean(msg.accept), reason: String(msg.reason || '').slice(0, 24),
+        };
+        if (targetId === this.hostId) this._handleGiftResponse(relayed);
+        else if (this.peers.has(targetId) && this.peers.get(targetId)?.joined) {
+          this.transport?.sendTo?.(targetId, relayed);
+        }
+        break;
+      }
+      case 'GIFT_DONE': {
+        const gid = String(msg.gid || '');
+        const targetId = String(msg.toId || '');
+        if (!gid || !targetId) break;
+        const relayed = { t: 'GIFT_DONE', gid, fromId: peerId, toId: targetId };
+        if (targetId === this.hostId) this._handleGiftDone(relayed);
+        else if (this.peers.has(targetId) && this.peers.get(targetId)?.joined) {
+          this.transport?.sendTo?.(targetId, relayed);
+        }
+        break;
+      }
+      case 'GIFT_CANCEL': {
+        const gid = String(msg.gid || '');
+        const targetId = String(msg.toId || '');
+        if (!gid || !targetId) break;
+        const relayed = { t: 'GIFT_CANCEL', gid, fromId: peerId, toId: targetId };
+        if (targetId === this.hostId) this._handleGiftCancel(relayed);
+        else if (this.peers.has(targetId) && this.peers.get(targetId)?.joined) {
+          this.transport?.sendTo?.(targetId, relayed);
+        }
+        break;
+      }
       default: break;
     }
   }
@@ -652,9 +769,10 @@ export class MultiplayerController {
     for (const peer of this.peers.values()) {
       if (peer.joined) players.push(this._hostPublicGuest(peer));
     }
-    const fieldSnap = this.handlers.getFieldSnapshot?.() || { slots: [], monsters: [] };
+    // Field boxes/monsters are fully local per player; only public player
+    // avatars (name, position, hoodie, carried box) are shared over the network.
     this.worldSeq += 1;
-    this.world = { seq: this.worldSeq, players, field: fieldSnap };
+    this.world = { seq: this.worldSeq, players };
     // Let the host apply its own fresh world to remote avatars right away
     // (event-driven, independent of requestAnimationFrame).
     try { this.handlers.onWorldUpdate?.(this.world); } catch { /* UI/scene must not break net */ }
@@ -673,6 +791,297 @@ export class MultiplayerController {
   flush() {
     if (this.role !== 'host') return;
     this._hostBroadcastNow();
+  }
+
+  // ------------------------------------------------------------ gifts
+  _selfId() {
+    return this.role === 'host' ? this.hostId : this.selfId;
+  }
+
+  _otherPlayerIds() {
+    if (this.role === 'host') {
+      const out = [];
+      for (const p of this.peers.values()) if (p.joined) out.push(p.id);
+      return out;
+    }
+    if (this.role === 'guest') {
+      return (this.world?.players || [])
+        .filter((p) => p.id && p.id !== this.selfId)
+        .map((p) => p.id);
+    }
+    return [];
+  }
+
+  _playerName(id) {
+    if (!id) return 'Игрок';
+    if (this.role === 'host') {
+      if (id === this.hostId) return sanitizeName(this.getProfile?.().name);
+      return this.peers.get(id)?.name || 'Игрок';
+    }
+    const p = (this.world?.players || []).find((x) => x.id === id);
+    return p ? p.name : 'Игрок';
+  }
+
+  _giftDescription(offer) {
+    if (offer.kind === 'money') {
+      const n = Math.max(0, Math.floor(Number(offer.amount) || 0));
+      return `${n.toLocaleString('ru-RU')} ₽`;
+    }
+    const tier = clampInt(offer.item?.tier, 0, 0, RARITIES.length - 1);
+    const r = RARITIES[tier];
+    return `коробку «${r?.name || 'Коробка'}»`;
+  }
+
+  _notice(text, kind = 'info') {
+    try { this.handlers.onNotice?.(text, kind); } catch { /* UI must not break net */ }
+  }
+
+  _sendGiftMessage(msg, toId) {
+    if (this.role === 'host') {
+      const peer = this.peers.get(toId);
+      if (!peer || !peer.joined) return false;
+      this.transport?.sendTo?.(toId, msg);
+      return true;
+    }
+    if (this.role === 'guest') {
+      this.transport?.send?.(msg);
+      return true;
+    }
+    return false;
+  }
+
+  _sendGiftControl(msg, toId) {
+    if (!toId) return;
+    if (this.role === 'host') {
+      if (!this.peers.has(toId)) return;
+      this.transport?.sendTo?.(toId, { ...msg, toId, fromId: this.hostId });
+      return;
+    }
+    if (this.role === 'guest') {
+      this.transport?.send?.({ ...msg, toId });
+    }
+  }
+
+  /**
+   * Offer one of your boxes or some coins to another player.
+   * The caller (main.js) has already escrowed the item/money from GameState;
+   * it gets it back via handlers.onGiftRefund if the offer is declined,
+   * cancelled, expires or the recipient leaves.
+   */
+  sendGift({ toId, kind, amount, item } = {}) {
+    if (!this.connected) return { ok: false, error: 'Подарки доступны только в сетевой игре.' };
+    const selfId = this._selfId();
+    if (!selfId) return { ok: false, error: 'Сначала дождись подключения к комнате.' };
+    const target = String(toId || '');
+    if (!target || target === selfId) return { ok: false, error: 'Выбери другого игрока.' };
+    if (!this._otherPlayerIds().includes(target)) return { ok: false, error: 'Этот игрок уже не в комнате.' };
+    let pending = 0;
+    for (const g of this.outgoingGifts.values()) if (g.status === 'pending') pending += 1;
+    if (pending >= MAX_PENDING_GIFTS) return { ok: false, error: 'Слишком много активных подарков — дождись ответа.' };
+
+    const gid = randomId('gift');
+    let escrowItem = null;
+    let wireItem = null;
+    let wireAmount = 0;
+    if (kind === 'money') {
+      const amt = Math.floor(Number(amount));
+      if (!Number.isFinite(amt) || amt <= 0 || amt > MAX_GIFT_AMOUNT) {
+        return { ok: false, error: 'Некорректная сумма подарка.' };
+      }
+      wireAmount = amt;
+    } else if (kind === 'box') {
+      wireItem = cleanGiftItem(item);
+      if (!wireItem || !item || typeof item !== 'object') return { ok: false, error: 'Не удалось выбрать коробку.' };
+      escrowItem = item;
+    } else {
+      return { ok: false, error: 'Неизвестный тип подарка.' };
+    }
+
+    const offer = {
+      gid, toId: target, toName: this._playerName(target),
+      kind, amount: wireAmount, item: wireItem, escrowItem,
+      createdAt: Date.now(), status: 'pending',
+    };
+    this.outgoingGifts.set(gid, offer);
+    const wire = {
+      t: 'GIFT_OFFER', gid, toId: target,
+      fromId: selfId, fromName: sanitizeName(this.getProfile?.().name),
+      kind,
+    };
+    if (kind === 'money') wire.amount = wireAmount;
+    else wire.item = wireItem;
+    if (!this._sendGiftMessage(wire, target)) {
+      this.outgoingGifts.delete(gid);
+      return { ok: false, error: 'Не удалось отправить подарок.' };
+    }
+    this._emit();
+    return { ok: true, gid };
+  }
+
+  getIncomingGift(gid) {
+    return this.incomingGifts.get(String(gid || '')) || null;
+  }
+
+  _receiveGiftOffer(raw) {
+    const core = cleanGiftCore(raw);
+    if (!core) return;
+    const selfId = this._selfId();
+    const fromId = String(raw?.fromId || '');
+    const toId = String(raw?.toId || '');
+    if (!selfId || !fromId || fromId === selfId || toId !== selfId) return;
+    if (!this._otherPlayerIds().includes(fromId)) return;
+    if (this.incomingGifts.has(core.gid)) return;
+    if (this.incomingGifts.size >= MAX_PENDING_GIFTS) {
+      this._sendGiftControl({ t: 'GIFT_RESPONSE', gid: core.gid, accept: false, reason: 'busy' }, fromId);
+      return;
+    }
+    const offer = {
+      gid: core.gid, fromId,
+      fromName: sanitizeName(raw?.fromName || this._playerName(fromId)),
+      kind: core.kind,
+      amount: core.kind === 'money' ? core.amount : 0,
+      item: core.kind === 'box' ? core.item : null,
+      createdAt: Date.now(), status: 'pending',
+    };
+    this.incomingGifts.set(offer.gid, offer);
+    this._notice(`${offer.fromName} дарит тебе ${this._giftDescription(offer)} — подтверди или отклони подарок.`, 'good');
+    this._emit();
+  }
+
+  respondGift(gid, accept) {
+    if (!this.connected) return false;
+    const offer = this.incomingGifts.get(String(gid || ''));
+    if (!offer || offer.status !== 'pending') return false;
+    if (accept) {
+      offer.status = 'accepting';
+      this._sendGiftControl({ t: 'GIFT_RESPONSE', gid: offer.gid, accept: true }, offer.fromId);
+      this._emit();
+      return true;
+    }
+    this.incomingGifts.delete(offer.gid);
+    this._sendGiftControl({ t: 'GIFT_RESPONSE', gid: offer.gid, accept: false, reason: 'declined' }, offer.fromId);
+    this._notice(`Ты отклонил(а) подарок от ${offer.fromName}.`, 'info');
+    this._emit();
+    return true;
+  }
+
+  cancelGift(gid) {
+    if (!this.connected) return false;
+    const offer = this.outgoingGifts.get(String(gid || ''));
+    if (!offer) return false;
+    this._cancelOutgoing(offer, 'cancelled', true);
+    return true;
+  }
+
+  _cancelOutgoing(offer, reason, notifyRecipient) {
+    if (!offer || !this.outgoingGifts.has(offer.gid)) return;
+    this.outgoingGifts.delete(offer.gid);
+    if (notifyRecipient) this._sendGiftControl({ t: 'GIFT_CANCEL', gid: offer.gid }, offer.toId);
+    try {
+      this.handlers.onGiftRefund?.({ kind: offer.kind, amount: offer.amount, item: offer.escrowItem });
+    } catch { /* inventory handler must not break net */ }
+    const who = this._playerName(offer.toId) !== 'Игрок' ? this._playerName(offer.toId) : (offer.toName || 'Игрок');
+    let text;
+    if (reason === 'declined') text = `${who} отклонил(а) подарок — всё возвращено.`;
+    else if (reason === 'expired') text = `Подарок для ${who} истёк — всё возвращено.`;
+    else if (reason === 'left') text = `${who} вышел(ла) из игры — подарок отменён, всё возвращено.`;
+    else text = 'Подарок отменён — всё возвращено.';
+    this._notice(text, 'info');
+    this._emit();
+  }
+
+  _handleGiftResponse(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const offer = this.outgoingGifts.get(String(msg.gid || ''));
+    if (!offer || offer.status !== 'pending') return;
+    if (String(msg.fromId || '') !== offer.toId) return;
+    if (msg.accept) {
+      this.outgoingGifts.delete(offer.gid);
+      this._sendGiftControl({ t: 'GIFT_DONE', gid: offer.gid }, offer.toId);
+      this._notice(`${offer.toName} принял(а) подарок!`, 'good');
+      this._emit();
+      return;
+    }
+    const reason = msg.reason === 'expired' ? 'expired' : msg.reason === 'left' ? 'left' : 'declined';
+    this._cancelOutgoing(offer, reason, false);
+  }
+
+  _handleGiftDone(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const offer = this.incomingGifts.get(String(msg.gid || ''));
+    if (!offer) return;
+    if (String(msg.fromId || '') !== offer.fromId) return;
+    this.incomingGifts.delete(offer.gid);
+    let ok = false;
+    try {
+      ok = this.handlers.onGiftReceive?.({
+        gid: offer.gid, kind: offer.kind, amount: offer.amount,
+        item: offer.item, fromId: offer.fromId, fromName: offer.fromName,
+      }) !== false;
+    } catch { ok = false; }
+    if (ok) this._notice(`Подарок от ${offer.fromName} получен: ${this._giftDescription(offer)}!`, 'good');
+    else this._notice(`Не удалось принять подарок от ${offer.fromName}.`, 'bad');
+    this._emit();
+  }
+
+  _handleGiftCancel(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const offer = this.incomingGifts.get(String(msg.gid || ''));
+    if (!offer) return;
+    if (String(msg.fromId || '') !== offer.fromId) return;
+    this.incomingGifts.delete(offer.gid);
+    this._notice(`${offer.fromName} отменил(а) подарок.`, 'info');
+    this._emit();
+  }
+
+  _syncGiftPeers(validIds) {
+    if (this.role !== 'host' && this.role !== 'guest') return;
+    if (!(validIds instanceof Set)) return;
+    for (const offer of [...this.outgoingGifts.values()]) {
+      if (!validIds.has(offer.toId)) this._cancelOutgoing(offer, 'left', false);
+    }
+    let changed = false;
+    for (const offer of [...this.incomingGifts.values()]) {
+      if (!validIds.has(offer.fromId)) {
+        this.incomingGifts.delete(offer.gid);
+        changed = true;
+      }
+    }
+    if (changed) this._emit();
+  }
+
+  _pruneGifts() {
+    const now = Date.now();
+    for (const offer of [...this.outgoingGifts.values()]) {
+      if (offer.status === 'pending' && now - offer.createdAt > GIFT_TTL_MS) {
+        this._cancelOutgoing(offer, 'expired', true);
+      }
+    }
+    for (const offer of [...this.incomingGifts.values()]) {
+      const age = now - offer.createdAt;
+      if (offer.status === 'pending' && age > GIFT_TTL_MS) {
+        this.incomingGifts.delete(offer.gid);
+        this._sendGiftControl({ t: 'GIFT_RESPONSE', gid: offer.gid, accept: false, reason: 'expired' }, offer.fromId);
+        this._notice(`Подарок от ${offer.fromName} истёк.`, 'info');
+        this._emit();
+      } else if (offer.status === 'accepting' && age > GIFT_TTL_MS + 15000) {
+        // Accepted but the sender's final confirmation never arrived; drop it.
+        this.incomingGifts.delete(offer.gid);
+        this._emit();
+      }
+    }
+  }
+
+  _refundAllGifts() {
+    for (const offer of this.outgoingGifts.values()) {
+      try {
+        this.handlers.onGiftRefund?.({ kind: offer.kind, amount: offer.amount, item: offer.escrowItem });
+      } catch { /* ignore */ }
+    }
+    const changed = this.outgoingGifts.size > 0 || this.incomingGifts.size > 0;
+    this.outgoingGifts.clear();
+    this.incomingGifts.clear();
+    return changed;
   }
 
   // ------------------------------------------------------------ guest internals
@@ -725,6 +1134,22 @@ export class MultiplayerController {
         this.handlers.onCarryCleared?.(msg);
         break;
       }
+      case 'GIFT_OFFER': {
+        this._receiveGiftOffer(msg);
+        break;
+      }
+      case 'GIFT_RESPONSE': {
+        this._handleGiftResponse(msg);
+        break;
+      }
+      case 'GIFT_DONE': {
+        this._handleGiftDone(msg);
+        break;
+      }
+      case 'GIFT_CANCEL': {
+        this._handleGiftCancel(msg);
+        break;
+      }
       case 'HOST_CLOSING': {
         this._onGuestHostLeft();
         break;
@@ -737,18 +1162,14 @@ export class MultiplayerController {
     const players = Array.isArray(raw?.players)
       ? raw.players.map(normalizePublicPlayer).filter(Boolean).slice(0, MAX_PLAYERS)
       : [];
-    const f = raw && typeof raw.field === 'object' && raw.field ? raw.field : {};
-    const fieldSnap = {
-      slots: Array.isArray(f.slots) ? f.slots : [],
-      monsters: Array.isArray(f.monsters) ? f.monsters : [],
-    };
     this.worldSeq += 1;
-    this.world = { seq: this.worldSeq, players, field: fieldSnap };
+    this.world = { seq: this.worldSeq, players };
     const me = players.find((p) => p.id === this.selfId);
     this._setSelfHoodie(me?.hoodie || null);
-    // Apply the guest snapshot immediately on receipt so the shared Field and
-    // remote avatars stay live even when this tab's animation frames stall.
+    // Apply the guest snapshot immediately on receipt so remote avatars stay
+    // live even when this tab's animation frames stall.
     try { this.handlers.onWorldUpdate?.(this.world); } catch { /* UI/scene must not break net */ }
+    this._syncGiftPeers(new Set(players.map((p) => p.id)));
   }
 
   _setSelfHoodie(key) {
@@ -785,6 +1206,8 @@ export class MultiplayerController {
     const prev = this.role;
     const t = this.transport;
     const hadHoodie = this.selfHoodie;
+    // Refund any escrowed gifts before dropping the room state.
+    this._refundAllGifts();
     // Detach first: closing a transport fires onclose/onPeerClose callbacks
     // synchronously or asynchronously, and they must not re-enter while offline.
     this.role = 'offline';
@@ -802,6 +1225,7 @@ export class MultiplayerController {
     this.peers.clear();
     this.world = null;
     this._tickAcc = 0;
+    this._giftAcc = 0;
     this._joinToken += 1;
     if (t) {
       try {
@@ -888,7 +1312,13 @@ export class MultiplayerController {
   /** Called every frame (even while paused) from the main loop. */
   tick(dt) {
     if (this.role === 'offline' || !this.transport) return;
-    this._tickAcc += Math.max(0, dt);
+    const step = Math.max(0, dt);
+    this._giftAcc += step;
+    if (this._giftAcc >= 0.5) {
+      this._giftAcc = 0;
+      this._pruneGifts();
+    }
+    this._tickAcc += step;
     if (this._tickAcc < TICK_INTERVAL) return;
     this._tickAcc %= TICK_INTERVAL;
     if (this.role === 'host') {
@@ -929,6 +1359,27 @@ export class MultiplayerController {
     }
     let phase = this.phase;
     if (this.role === 'host') phase = this._hostJoinedCount() > 0 ? 'connected' : 'hosting';
+    const gifts = { incoming: [], outgoing: [] };
+    for (const g of this.incomingGifts.values()) {
+      const liveName = this._playerName(g.fromId);
+      gifts.incoming.push({
+        gid: g.gid, fromId: g.fromId,
+        fromName: liveName !== 'Игрок' ? liveName : (g.fromName || 'Игрок'),
+        kind: g.kind, amount: g.amount || 0,
+        item: g.item ? { ...g.item } : null,
+        status: g.status || 'pending',
+      });
+    }
+    for (const g of this.outgoingGifts.values()) {
+      const liveName = this._playerName(g.toId);
+      gifts.outgoing.push({
+        gid: g.gid, toId: g.toId,
+        toName: liveName !== 'Игрок' ? liveName : (g.toName || 'Игрок'),
+        kind: g.kind, amount: g.amount || 0,
+        item: g.item ? { ...g.item } : null,
+        status: g.status || 'pending',
+      });
+    }
     return {
       role: this.role,
       transportKind: this.transportKind,
@@ -944,6 +1395,7 @@ export class MultiplayerController {
       selfHoodie: this.selfHoodie,
       players,
       totalPlayers: players.length,
+      gifts,
     };
   }
 

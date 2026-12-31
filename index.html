@@ -223,6 +223,7 @@
             <button class="pause-tab is-active" data-tab="main">Пауза</button>
             <button class="pause-tab" data-tab="settings">Настройки</button>
             <button class="pause-tab" data-tab="net">Сеть <span class="tab-badge tab-badge--net hidden" id="net-tab-badge">0</span></button>
+            <button class="pause-tab" data-tab="gift">Подарки <span class="tab-badge tab-badge--gift hidden" id="gift-tab-badge">0</span></button>
             <button class="pause-tab" data-tab="edits">Эдиты <span class="tab-badge" id="edits-tab-badge">1/4</span></button>
             <button class="pause-tab" data-tab="help">Управление</button>
           </nav>
@@ -243,6 +244,7 @@
                 <button class="btn btn--primary btn--big" id="btn-resume">▶ Продолжить игру</button>
                 <button class="btn" data-goto-tab="settings">⚙ Настройки</button>
                 <button class="btn" data-goto-tab="net">🌐 Сетевая игра</button>
+                <button class="btn" data-goto-tab="gift">🎁 Подарки</button>
                 <button class="btn" id="btn-open-edits">🎬 Индекс эдитов</button>
                 <button class="btn" data-goto-tab="help">❔ Как играть</button>
                 <button class="btn btn--ghost-danger" id="btn-reset-progress">Сбросить прогресс</button>
@@ -321,7 +323,7 @@
               <div>
                 <div class="eyebrow">СЕТЕВАЯ ИГРА · WEBRTC НАПРЯМУЮ · ОДИН КОД ДЛЯ ДРУГА</div>
                 <h2>Играть вместе</h2>
-                <p>Общее на всех — только Поле: коробки, 0 IQ MONSTER, погони и доставка. Монеты, инвентарь, прокачки, эдиты и Зона входа остаются личными у каждого игрока и сохраняются в его браузере. Хост играет без кофты, гости получают 16 цветов кофт по очереди (1-й — красную, 2-й — зелёную…).</p>
+                <p>У каждого игрока свои коробки, свои 0 IQ MONSTER и своя логика бега и препятствий на Лестнице — интернет не тормозит геймплей. По сети видны аватары игроков (имя, положение, кофта, коробка в руках) и работают подарки. Монеты, инвентарь, прокачки, эдиты и Зона входа остаются личными. Хост играет без кофты, гости получают 16 цветов кофт по очереди (1-й — красную, 2-й — зелёную…).</p>
               </div>
               <label class="net-name">
                 <span>Твоё имя в сети</span>
@@ -329,6 +331,18 @@
               </label>
             </div>
             <div id="net-root" class="net-root"></div>
+          </section>
+
+          <!-- GIFTS TAB -->
+          <section class="pause-tab-panel" data-panel="gift">
+            <div class="gift-head">
+              <div>
+                <div class="eyebrow">ПОДАРКИ МЕЖДУ ИГРОКАМИ</div>
+                <h2>Подарки</h2>
+                <p>Отправь другому игроку одну из своих коробок или часть монет. Получатель должен подтвердить или отклонить подарок; до ответа коробка или монеты удерживаются, а при отказе, отмене или истечении 60 секунд возвращаются.</p>
+              </div>
+            </div>
+            <div id="gift-root" class="gift-root"></div>
           </section>
 
           <!-- EDITS TAB -->
@@ -380,8 +394,9 @@
                   <li><kbd>Вкладки</kbd><span>«Создать игру» в одной вкладке этого браузера, «Найти игру» — во второй. Коды не нужны.</span></li>
                   <li><kbd>По коду</kbd><span>хост: «Создать комнату (я хост)» → получает короткий код комнаты; гость: вводит этот код в поле «Код комнаты» и жмёт «Подключиться» — сразу в игре, ответные коды не нужны. Подходит для разных браузеров, устройств в одной Wi-Fi и разных сетей через интернет (WebRTC напрямую, публичные STUN/TURN; короткий обмен данными подключения идёт через публичный MQTT-брокер, сам игровой трафик — напрямую P2P). Если автоподключение недоступно, в «Сети» есть запасной ручной режим по двум кодам.</span></li>
                   <li><kbd>Кофты</kbd><span>у хоста белая рубашка без кофты, гости получают кофты по очереди: 1-й — красную, 2-й — зелёную, 3-й — синюю и так далее — 16 цветов, как в Minecraft.</span></li>
-                  <li><kbd>Общее</kbd><span>только Поле: коробки, 0 IQ MONSTER, погони, возрождения и аватары игроков (до 8 человек). Пока у хоста открыто меню — Поле замирает для всех.</span></li>
-                  <li><kbd>Личное</kbd><span>монеты, инвентарь, прокачки, эдиты и смена в Зоне входа у каждого свои и сохраняются в его браузере.</span></li>
+                  <li><kbd>Своё у каждого</kbd><span>у каждого игрока свои коробки, свой 0 IQ MONSTER и своя логика бега и препятствий на Лестнице — они считаются локально в браузере и не тормозят от медленного интернета или чужой паузы. По сети передаются только аватары игроков (до 8 человек) и подарки.</span></li>
+                  <li><kbd>Подарки</kbd><span>вкладка «Подарки»: можно отдать одну из своих коробок или подарить деньги. Получатель должен подтвердить или отклонить подарок; до ответа вещь удерживается, при отказе/отмене/истечении 60 секунд возвращается.</span></li>
+                  <li><kbd>Личное</kbd><span>монеты, инвентарь, прокачки, эдиты и смена в Зоне входа у каждого свои и сохраняются в его браузере; подарки меняют их по обоюдному согласию.</span></li>
                 </ul>
               </div>
               <div class="help-card help-card--rarities">
@@ -392,6 +407,12 @@
           </section>
         </div>
       </div>
+    </div>
+
+    <!-- ======================= GIFT OFFER MODAL ======================= -->
+    <div id="gift-modal" class="modal gift-modal hidden" role="dialog" aria-modal="true" aria-labelledby="gift-modal-title">
+      <div class="modal__backdrop"></div>
+      <div class="gift-window" id="gift-modal-window"></div>
     </div>
 
     <!-- ======================= BIOLOGY QUIZ MODAL (6th floor) ======================= -->

@@ -202,6 +202,35 @@ export class GameState {
     return true;
   }
 
+  /** Remove a box from the inventory (returns it) — used to escrow a gift. */
+  removeInventoryItem(uid) {
+    const idx = this.data.inventory.findIndex((it) => it && it.uid === uid);
+    if (idx < 0) return null;
+    const [item] = this.data.inventory.splice(idx, 1);
+    this.bus?.emit('inventoryChanged', { inventory: this.data.inventory });
+    return item;
+  }
+
+  /** Put an escrowed box back into the inventory (gift declined/cancelled/expired). */
+  restoreInventoryItem(item) {
+    if (!item || typeof item !== 'object') return false;
+    if (item.uid && this.data.inventory.some((it) => it && it.uid === item.uid)) return false;
+    this.data.inventory.push(item);
+    this.bus?.emit('inventoryChanged', { inventory: this.data.inventory });
+    this.save();
+    return true;
+  }
+
+  /** Add a box received as a gift (does not count as a Field delivery). */
+  addGiftBox(item) {
+    if (!item || typeof item !== 'object') return false;
+    if (this.data.inventory.length >= 10) return false;
+    this.data.inventory.push(item);
+    this.bus?.emit('inventoryChanged', { inventory: this.data.inventory });
+    this.save();
+    return true;
+  }
+
   clearInventory() {
     const items = this.data.inventory.slice();
     this.data.inventory = [];

@@ -7,7 +7,9 @@
 // LocalAdapter/createNetworkAdapter are kept for backwards compatibility and
 // local tooling.
 
-export const NET_PROTOCOL_VERSION = 1;
+// v2: Field boxes/monsters became fully local per player (no Field snapshots
+// in STATE/WELCOME); gift messages (GIFT_OFFER/RESPONSE/DONE/CANCEL) added.
+export const NET_PROTOCOL_VERSION = 2;
 
 export class NetworkAdapter {
   constructor() { this.connected = false; }

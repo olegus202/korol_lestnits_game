@@ -48,7 +48,6 @@ let field = null, stairs = null, entrance = null, upgrades = null;
 let biology = null, bioQuiz = null;
 let mp = null, remotePlayers = null;
 let mpName = 'Игрок';
-let appliedGuestSeq = 0;
 
 let started = false;
 let caughtLock = false;
@@ -108,7 +107,7 @@ window.addEventListener('unhandledrejection', (ev) => {
 // ---------------------------------------------------------------- helpers
 function isSimActive() {
   return started && Boolean(menus) && !menus.isPaused() && !menus.isCaughtOpen() && !menus.isVideoModalOpen()
-    && !(biology && biology.isQuizOpen());
+    && !menus.isGiftModalOpen() && !(biology && biology.isQuizOpen());
 }
 
 function isTypingTarget(target) {
@@ -303,24 +302,12 @@ function getOtherPlayerPositions() {
   return out;
 }
 
-function netPeerName(peerId) {
-  if (!mp) return 'Игрок';
-  if (peerId === mp.hostId) return sanitizeName(mpName);
-  const found = mp.world?.players?.find((p) => p.id === peerId);
-  return found?.name || 'Игрок';
-}
-
 function onNetRoleChange(role) {
   if (!field) return;
-  if (role === 'host') {
-    field.setNetworkMode('host', { localId: mp.hostId, getParticipant: (id) => mp.getParticipant(id) });
-  } else if (role === 'guest') {
-    field.setNetworkMode('guest');
-    appliedGuestSeq = 0;
-  } else {
-    field.setNetworkMode('local');
-    appliedGuestSeq = 0;
-  }
+  // In multiplayer every player runs their own local Field (boxes, 0 IQ
+  // MONSTERs, chases) and local Stairs logic, so slow internet never freezes
+  // monsters, parkour or obstacles. The network only shares avatars and gifts.
+  field.setNetworkMode('local');
   // Host stays in the plain white shirt; guests wear their assigned hoodie.
   try { character?.setHoodie?.(role === 'guest' ? (mp?.selfHoodie || null) : null); } catch { /* ignore */ }
   remotePlayers?.clear();
@@ -353,6 +340,76 @@ async function handleNetworkAction(action, payload) {
   }
 }
 
+function handleGiftAction(action, payload) {
+  if (!mp) return false;
+  if (action === 'send') {
+    if (!mp.connected || mp.role === 'offline') {
+      hud.toast('Подарки доступны только в сетевой игре.', 'info');
+      return false;
+    }
+    const data = payload || {};
+    const toId = String(data.toId || '');
+    if (!toId) { hud.toast('Выбери получателя подарка.', 'bad'); return false; }
+    const target = (mp.getUiState().players || []).find((p) => p.id === toId);
+    const name = target?.name || 'Игрок';
+    if (data.kind === 'money') {
+      const amount = Math.floor(Number(data.amount));
+      if (!Number.isFinite(amount) || amount <= 0) {
+        hud.toast('Введи сумму больше нуля.', 'bad');
+        return false;
+      }
+      if (amount > state.coins) {
+        hud.toast(`Недостаточно монет: у тебя ${formatMoney(state.coins)} ₽.`, 'bad');
+        return false;
+      }
+      state.addCoins(-amount, 'gift');
+      const res = mp.sendGift({ toId, kind: 'money', amount });
+      if (!res?.ok) {
+        state.addCoins(amount, 'giftRefund');
+        state.save();
+        hud.toast(res?.error || 'Не удалось отправить подарок.', 'bad');
+        return false;
+      }
+      state.save();
+      hud.toast(`Подарок ${formatMoney(amount)} ₽ для ${name} отправлен. Ждём подтверждения.`, 'info', 3600);
+      return true;
+    }
+    if (data.kind === 'box') {
+      const uid = String(data.uid || '');
+      const item = state.inventory.find((it) => it && it.uid === uid);
+      if (!item) { hud.toast('Эта коробка уже не в инвентаре.', 'bad'); return false; }
+      const removed = state.removeInventoryItem(uid);
+      if (!removed) { hud.toast('Не удалось взять коробку из инвентаря.', 'bad'); return false; }
+      const res = mp.sendGift({ toId, kind: 'box', item: removed });
+      if (!res?.ok) {
+        state.restoreInventoryItem(removed);
+        state.save();
+        hud.toast(res?.error || 'Не удалось отправить подарок.', 'bad');
+        return false;
+      }
+      state.save();
+      hud.toast(`Коробка «${removed.rarity || 'Коробка'}» для ${name} отправлена. Ждём подтверждения.`, 'info', 3600);
+      return true;
+    }
+    return false;
+  }
+  if (action === 'accept') {
+    const gid = String(payload || '');
+    const offer = mp.getIncomingGift?.(gid);
+    if (!offer) return false;
+    if (offer.kind === 'box' && state.inventory.length >= 10) {
+      hud.toast('Инвентарь полон (10/10) — освободи место или отклони подарок.', 'bad');
+      return false;
+    }
+    const ok = mp.respondGift(gid, true);
+    if (ok) hud.toast('Подарок принят — ждём подтверждения отправителя…', 'good');
+    return ok;
+  }
+  if (action === 'decline') return mp.respondGift(String(payload || ''), false);
+  if (action === 'cancel') return mp.cancelGift(String(payload || ''));
+  return false;
+}
+
 function createMultiplayer() {
   mp = new MultiplayerController({
     getProfile: getNetProfile,
@@ -364,25 +421,36 @@ function createMultiplayer() {
         try { character?.setHoodie?.(mp?.role === 'guest' ? (key || null) : null); } catch { /* ignore */ }
       },
       onWorldUpdate: () => { try { syncMultiplayerVisuals(0.1); } catch { /* ignore */ } },
-      getFieldSnapshot: () => (field ? field.getSnapshot() : { slots: [], monsters: [] }),
-      onPickupRequest: (peerId, slotIndex, pos) => (
-        field ? field.hostHandlePickupRequest(peerId, slotIndex, pos) : { ok: false, reason: 'unavailable' }
-      ),
-      onDropRequest: (peerId) => {
-        if (!field) return;
-        field.hostDropRemote(peerId);
-        mp?.sendCarryCleared(peerId, 'dropped');
-        mp?.flush();
+      onGiftRefund: (gift) => {
+        try {
+          if (!gift) return;
+          if (gift.kind === 'money') state.addCoins(gift.amount, 'giftRefund');
+          else if (gift.kind === 'box' && gift.item) state.restoreInventoryItem(gift.item);
+          state.save();
+        } catch { /* inventory must not break net */ }
       },
-      onPeerLeft: (peerId) => {
-        field?.hostRemovePeer(peerId);
-        mp?.flush();
+      onGiftReceive: (offer) => {
+        try {
+          if (!offer) return false;
+          if (offer.kind === 'money') {
+            state.addCoins(offer.amount, 'gift');
+            state.save();
+            return true;
+          }
+          if (offer.kind === 'box') {
+            const tier = Math.max(0, Math.min(RARITIES.length - 1, Math.round(Number(offer.item?.tier) || 0)));
+            const zone = Math.max(1, Math.min(10, Math.round(Number(offer.item?.zone) || 1)));
+            const item = state.makeBoxItem({
+              zoneIndex: zone - 1, slotIndex: 0, tier,
+              upgraded: Boolean(offer.item?.upgraded),
+            });
+            const ok = state.addGiftBox(item);
+            state.save();
+            return ok;
+          }
+        } catch { /* ignore */ }
+        return false;
       },
-      onPickupGrant: (msg) => { field?.acceptPickupGrant(msg); },
-      onPickupDeny: (msg) => { field?.denyPickup(msg); },
-      onCaughtTo: (msg) => { onGuestCaught(Number(msg?.zoneIndex) || 0); },
-      onDeliveredTo: (msg) => { field?.confirmDelivered(msg || {}); },
-      onCarryCleared: (msg) => { field?.clearGuestCarry(msg?.reason || 'cancelled'); },
     },
   });
   network = mp;
@@ -515,9 +583,13 @@ function onAmbienceToggle() {
 }
 
 function onResetProgress() {
-  const wasGuestCarrier = Boolean(mp && mp.role === 'guest' && mp.phase === 'connected');
+  // Withdraw any escrowed outgoing gifts before wiping the local state, so
+  // their refunds do not land in the freshly reset save.
+  try {
+    const outgoing = mp?.getUiState?.().gifts?.outgoing || [];
+    for (const g of outgoing) mp.cancelGift(g.gid);
+  } catch { /* network must not block reset */ }
   state.reset();
-  if (wasGuestCarrier) mp.requestDrop();
   character?.setPantsAccident?.(false);
   bioQuiz?.hide();
   caughtLock = false;
@@ -788,7 +860,7 @@ function resetInputState() {
 
 function isSimActiveNow() {
   return started && !fatalShown && Boolean(menus)
-    && !menus.isPaused() && !menus.isCaughtOpen() && !menus.isVideoModalOpen() && !caughtLock
+    && !menus.isPaused() && !menus.isCaughtOpen() && !menus.isVideoModalOpen() && !menus.isGiftModalOpen() && !caughtLock
     && !(biology && biology.isQuizOpen());
 }
 
@@ -955,8 +1027,8 @@ document.addEventListener('pointerlockchange', () => {
   const intentional = unlockIntent;
   pointerLocked = false;
   unlockIntent = false;
-  if (wasLocked && !intentional && started && !fatalShown && menus && !menus.isPaused() && !menus.isCaughtOpen() && !caughtLock
-    && !(biology && biology.isQuizOpen())) {
+  if (wasLocked && !intentional && started && !fatalShown && menus && !menus.isPaused() && !menus.isCaughtOpen()
+    && !menus.isGiftModalOpen() && !caughtLock && !(biology && biology.isQuizOpen())) {
     // Esc exited pointer lock: treat it as a pause request.
     if (menus.getSettings().pointerLock) menus.openPause('main');
   }
@@ -980,6 +1052,13 @@ function onKeyDown(ev) {
   const code = ev.code;
   if (isTypingTarget(ev.target)) return;
   if (!started) return;
+
+  // Incoming gift modal: the recipient must accept or decline with its
+  // buttons, so gameplay keys and pause toggles are blocked while it is open.
+  if (menus.isGiftModalOpen()) {
+    if (code === 'Escape' || code === 'KeyP' || code === 'Tab') ev.preventDefault();
+    return;
+  }
 
   // Biology quiz modal is open: answer with 1..4, continue with Enter/Space;
   // Escape/P/Tab are blocked so the pause menu cannot overlap the question.
@@ -1164,13 +1243,10 @@ function bindInput() {
 let lastFrameAt = 0;
 let lastWatchdogAt = 0;
 
-/** Apply the latest network world to the local scene (snapshots + avatars). */
+/** Update remote player avatars from the latest network world. */
 function syncMultiplayerVisuals(dt) {
   if (!mp) return;
-  if (mp.role === 'guest' && mp.world && mp.world.field && mp.worldSeq !== appliedGuestSeq) {
-    appliedGuestSeq = mp.worldSeq;
-    field.applySnapshot(mp.world.field);
-  }
+  // Field boxes/monsters are local per player now; only avatars are networked.
   if (remotePlayers) remotePlayers.update(dt, mp.world?.players || null, mp.selfId);
 }
 
@@ -1484,6 +1560,21 @@ async function boot() {
       onPauseButton: handlePauseButton,
       onNetworkAction: handleNetworkAction,
       onNetworkToast: (text, kind) => { try { hud?.toast(text, kind || 'info', 3200); } catch { /* ignore */ } },
+      onGiftAction: handleGiftAction,
+      onGiftModalChange: (open) => {
+        resetInputState();
+        if (open) {
+          pendingRelock = false;
+          if (document.pointerLockElement) {
+            unlockIntent = true;
+            document.exitPointerLock();
+          }
+        } else if (started) {
+          lastTime = performance.now();
+          pendingRelock = !usingTouch;
+          requestPointerLockSafe();
+        }
+      },
     },
   });
 
@@ -1505,23 +1596,7 @@ async function boot() {
       onPickup: onFieldPickup,
       onDeliver: onFieldDeliver,
       onCaught: onFieldCaught,
-      onPickupRequest: (slot) => { mp?.requestPickup(field ? field.slots.indexOf(slot) : -1); },
-      onSharedChange: () => { mp?.flush(); },
       getOtherPositions: getOtherPlayerPositions,
-      onRemoteDelivered: (peerId, info) => {
-        mp?.sendDeliveredTo(peerId, info || {});
-        mp?.flush();
-        hud?.toast(`${netPeerName(peerId)} доставил коробку в Центр.`, 'info', 2600);
-      },
-      onRemoteCaught: (peerId, info) => {
-        mp?.sendCaughtTo(peerId, info || {});
-        mp?.flush();
-        hud?.toast(`${netPeerName(peerId)} попался 0 IQ MONSTER.`, 'info', 2600);
-      },
-      onRemoteCarryCleared: (peerId, reason) => {
-        mp?.sendCarryCleared(peerId, reason || 'reset');
-        mp?.flush();
-      },
     },
   });
   stairs = new StairsSystem({
@@ -1563,8 +1638,8 @@ async function boot() {
   createMultiplayer();
   // Background / stalled-tab watchdog. Browsers throttle or pause
   // requestAnimationFrame in hidden or occluded tabs; keep the multiplayer
-  // heartbeat going and let a background host keep simulating the Field for
-  // guests, so the shared room never silently freezes.
+  // heartbeat (avatars, gifts) going. Field/Stairs simulation is local to each
+  // player and never depends on the host's loop.
   lastFrameAt = performance.now();
   lastWatchdogAt = lastFrameAt;
   setInterval(() => {
@@ -1574,9 +1649,6 @@ async function boot() {
     const elapsed = Math.max(0.05, Math.min(0.6, (now - lastWatchdogAt) / 1000));
     lastWatchdogAt = now;
     try {
-      if (mp.role === 'host' && isSimActiveNow()) {
-        field.update(elapsed, performance.now() / 1000);
-      }
       mp.tick(elapsed);
       syncMultiplayerVisuals(Math.min(0.1, elapsed));
     } catch { /* network/sim must never break the game */ }
@@ -1595,8 +1667,8 @@ async function boot() {
   });
   const saveNow = () => { try { state?.save(); } catch { /* ignore */ } };
   const leaveNow = () => {
-    saveNow();
     try { mp?.leave({ silent: true }); } catch { /* ignore */ }
+    saveNow();
   };
   window.addEventListener('beforeunload', leaveNow);
   window.addEventListener('pagehide', leaveNow);

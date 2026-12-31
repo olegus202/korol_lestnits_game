@@ -22,6 +22,7 @@ const $ = (id) => document.getElementById(id);
 const NET_OFFLINE = {
   role: 'offline', transportKind: null, webrtcMode: null, phase: 'offline', busy: false, error: '',
   inviteCode: '', answerCode: '', selfHoodie: null, players: [], totalPlayers: 0,
+  gifts: { incoming: [], outgoing: [] },
 };
 
 function h(tag, attrs = {}, ...children) {
@@ -64,9 +65,11 @@ export class Menus {
     this._currentVideoEdit = null;
     this._videoEnded = false;
     this._tab = 'main';
-    this._netState = { ...NET_OFFLINE };
+    this._netState = { ...NET_OFFLINE, gifts: { incoming: [], outgoing: [] } };
     this._netDraft = { answer: '', invite: '', room: '' };
     this._netCopyTimer = null;
+    this._giftDraft = { toId: '', kind: 'box', boxUid: '', amount: '' };
+    this._giftModalGid = null;
 
     this.el = {
       modal: $('pause-modal'),
@@ -100,6 +103,11 @@ export class Menus {
       netRoot: $('net-root'),
       netName: $('net-name'),
       netBadge: $('net-tab-badge'),
+      // gifts tab + incoming gift modal
+      giftRoot: $('gift-root'),
+      giftBadge: $('gift-tab-badge'),
+      giftModal: $('gift-modal'),
+      giftModalWindow: $('gift-modal-window'),
       // settings
       setVolume: $('set-volume'), setVolumeOut: $('set-volume-out'),
       setSfx: $('set-sfx'), setSfxOut: $('set-sfx-out'),
@@ -115,9 +123,11 @@ export class Menus {
     this._buildHelpRarities();
     this._bind();
     this._bindNet();
+    this._bindGift();
     this.applySettingsToForm();
     this.refreshEdits();
     this._renderNet();
+    this._renderGiftTab();
     this._applyAudioSettings();
     this.callbacks.onSettingsChange?.(this.settings, { initial: true });
   }
@@ -241,7 +251,15 @@ export class Menus {
       this.refreshEdits();
       this.refreshSummary();
     });
-    this.bus.on('coinsChanged', () => { if (this._paused) this.refreshSummary(); });
+    this.bus.on('coinsChanged', () => {
+      if (this._paused) {
+        this.refreshSummary();
+        if (this._tab === 'gift') this._renderGiftTab();
+      }
+    });
+    this.bus.on('inventoryChanged', () => {
+      if (this._paused && this._tab === 'gift') this._renderGiftTab();
+    });
   }
 
   _onResetClick() {
@@ -308,13 +326,14 @@ export class Menus {
   }
 
   setTab(tabName) {
-    if (!['main', 'settings', 'net', 'edits', 'help'].includes(tabName)) tabName = 'main';
+    if (!['main', 'settings', 'net', 'gift', 'edits', 'help'].includes(tabName)) tabName = 'main';
     this._tab = tabName;
     for (const tab of this.el.tabs) tab.classList.toggle('is-active', tab.dataset.tab === tabName);
     for (const panel of this.el.panels) panel.classList.toggle('is-active', panel.dataset.panel === tabName);
     if (tabName === 'main') this.refreshSummary();
     if (tabName === 'edits') this.refreshEdits();
     if (tabName === 'net') this._renderNet();
+    if (tabName === 'gift') this._renderGiftTab();
     if (tabName === 'settings') { this.applySettingsToForm(); this._updateFullscreenLabel(); }
   }
 
@@ -454,9 +473,18 @@ export class Menus {
 
   setNetworkState(state) {
     const prev = this._netState;
+    const rawGifts = state && state.gifts && typeof state.gifts === 'object' ? state.gifts : null;
+    const nextGifts = {
+      incoming: rawGifts && Array.isArray(rawGifts.incoming) ? rawGifts.incoming : [],
+      outgoing: rawGifts && Array.isArray(rawGifts.outgoing) ? rawGifts.outgoing : [],
+    };
     const next = state
-      ? { ...NET_OFFLINE, ...state, players: Array.isArray(state.players) ? state.players : [] }
-      : { ...NET_OFFLINE };
+      ? {
+        ...NET_OFFLINE, ...state,
+        players: Array.isArray(state.players) ? state.players : [],
+        gifts: nextGifts,
+      }
+      : { ...NET_OFFLINE, players: [], gifts: { incoming: [], outgoing: [] } };
     this._netState = next;
     if (prev) {
       if (next.inviteCode && next.inviteCode !== prev.inviteCode) {
@@ -484,6 +512,9 @@ export class Menus {
       }
     }
     this._renderNet();
+    this._updateGiftBadge(next);
+    if (this._tab === 'gift') this._renderGiftTab();
+    this._syncGiftModal(next);
   }
 
   _renderNet() {
@@ -658,7 +689,7 @@ export class Menus {
         this._renderNetPlayers(ui),
       ),
       h('div', { class: 'net-note' },
-        'Пока у хоста открыто меню (пауза) — общее Поле замирает для всех. Сверни паузу, чтобы мир продолжился. Гости могут открывать меню свободно, но если гость несёт коробку — монстр не ждёт.'),
+        'У каждого игрока свои коробки, свой 0 IQ MONSTER и своя логика бега и препятствий на Лестнице — всё считается локально и не тормозит от медленного интернета или чужой паузы. По сети передаются только аватары и подарки (вкладка «Подарки»).'),
       h('div', { class: 'net-row net-row--end' },
         h('button', { class: 'btn btn--small btn--ghost-danger', type: 'button', 'data-net': 'leave' }, 'Закрыть комнату'),
       ),
@@ -736,12 +767,291 @@ export class Menus {
         this._renderNetPlayers(ui),
       ),
       h('div', { class: 'net-note' },
-        'Общее Поле синхронизируется с хостом: коробки, монстры и погони — одни на всех. Личные монеты, инвентарь, прокачки, эдиты и смена в Зоне входа сохраняются только у тебя. Если несёшь коробку — не открывай меню надолго: монстр не ждёт.'),
+        'Твои коробки, 0 IQ MONSTER, погони и Лестница считаются локально в твоём браузере — сеть их не тормозит. По сети видны аватары игроков и работают подарки (вкладка «Подарки»). Личные монеты, инвентарь, прокачки, эдиты и смена в Зоне входа сохраняются только у тебя.'),
       h('div', { class: 'net-row net-row--end' },
         h('button', { class: 'btn btn--small btn--ghost-danger', type: 'button', 'data-net': 'leave' }, 'Покинуть игру'),
       ),
     );
     return wrap;
+  }
+
+  // ================================================================ gifts tab
+  isGiftModalOpen() {
+    return Boolean(this.el.giftModal && !this.el.giftModal.classList.contains('hidden'));
+  }
+
+  _bindGift() {
+    const root = this.el.giftRoot;
+    if (root) {
+      root.addEventListener('click', (ev) => {
+        const btn = ev.target instanceof Element ? ev.target.closest('[data-gift]') : null;
+        if (!btn || btn.disabled) return;
+        void this._onGiftClick(btn);
+      });
+      root.addEventListener('change', (ev) => {
+        const t = ev.target;
+        if (!(t instanceof HTMLSelectElement)) return;
+        if (t.id === 'gift-to') { this._giftDraft.toId = t.value; this._updateGiftSendState(); }
+        else if (t.id === 'gift-box') { this._giftDraft.boxUid = t.value; this._updateGiftSendState(); }
+      });
+      root.addEventListener('input', (ev) => {
+        const t = ev.target;
+        if (t instanceof HTMLInputElement && t.id === 'gift-amount') {
+          this._giftDraft.amount = t.value;
+          this._updateGiftSendState();
+        }
+      });
+    }
+    const modal = this.el.giftModalWindow;
+    if (modal) {
+      modal.addEventListener('click', (ev) => {
+        const btn = ev.target instanceof Element ? ev.target.closest('[data-gift]') : null;
+        if (!btn || btn.disabled) return;
+        void this._onGiftClick(btn);
+      });
+    }
+  }
+
+  _giftDescription(offer) {
+    if (!offer) return 'подарок';
+    if (offer.kind === 'money') return `${formatMoney(offer.amount)} ₽`;
+    const tier = Math.max(0, Math.min(RARITIES.length - 1, Math.round(Number(offer.item?.tier) || 0)));
+    const r = RARITIES[tier];
+    return `коробка «${r.name}» (${formatMoney(r.price)} ₽)${offer.item?.upgraded ? ' · улучшенная' : ''}`;
+  }
+
+  _updateGiftBadge(ui) {
+    if (!this.el.giftBadge) return;
+    const incoming = ui?.gifts?.incoming || [];
+    const n = incoming.filter((g) => g.status === 'pending').length;
+    if (n > 0) {
+      this.el.giftBadge.textContent = String(n);
+      this.el.giftBadge.classList.remove('hidden');
+    } else {
+      this.el.giftBadge.textContent = '0';
+      this.el.giftBadge.classList.add('hidden');
+    }
+  }
+
+  _renderGiftModalContent(offer) {
+    const win = this.el.giftModalWindow;
+    if (!win) return;
+    win.replaceChildren(
+      h('div', { class: 'gift-modal__icon' }, offer.kind === 'money' ? '💰' : '📦'),
+      h('div', { class: 'eyebrow' }, 'ВХОДЯЩИЙ ПОДАРОК'),
+      h('h2', { id: 'gift-modal-title' }, `${offer.fromName} дарит тебе подарок`),
+      h('div', { class: 'gift-modal__gift' }, this._giftDescription(offer)),
+      h('p', { class: 'gift-modal__hint' }, 'Подтверди подарок или отклони его. Если откажешься, всё вернётся отправителю.'),
+      h('div', { class: 'gift-modal__actions' },
+        h('button', { class: 'btn btn--primary', type: 'button', 'data-gift': 'accept', 'data-gid': offer.gid }, 'Принять'),
+        h('button', { class: 'btn', type: 'button', 'data-gift': 'decline', 'data-gid': offer.gid }, 'Отклонить'),
+      ),
+    );
+  }
+
+  _hideGiftModal() {
+    if (!this.isGiftModalOpen()) return;
+    this.el.giftModal.classList.add('hidden');
+    this.el.giftModalWindow?.replaceChildren();
+    this.callbacks.onGiftModalChange?.(false);
+  }
+
+  _syncGiftModal(ui) {
+    const incoming = ui?.gifts?.incoming || [];
+    if (this._giftModalGid) {
+      const current = incoming.find((g) => g.gid === this._giftModalGid);
+      if (current && current.status === 'pending') return;
+    }
+    const next = incoming.find((g) => g.status === 'pending');
+    if (!next) {
+      this._giftModalGid = null;
+      this._hideGiftModal();
+      return;
+    }
+    // Swap the modal content directly when another offer is already waiting:
+    // no close/open callback pair in between (keeps the cursor unlocked and
+    // the game paused continuously).
+    const wasOpen = this.isGiftModalOpen();
+    this._giftModalGid = next.gid;
+    this._renderGiftModalContent(next);
+    this.el.giftModal.classList.remove('hidden');
+    if (!wasOpen) this.callbacks.onGiftModalChange?.(true);
+  }
+
+  async _onGiftClick(btn) {
+    const action = btn.dataset.gift;
+    const cb = this.callbacks.onGiftAction;
+    if (!cb) return;
+    if (action === 'type') {
+      this._giftDraft.kind = btn.dataset.kind === 'money' ? 'money' : 'box';
+      this._renderGiftTab();
+      return;
+    }
+    if (action === 'send') {
+      const toId = this._giftDraft.toId || $('gift-to')?.value || '';
+      if (!toId) {
+        this.callbacks.onNetworkToast?.('Выбери получателя подарка.', 'bad');
+        return;
+      }
+      if (this._giftDraft.kind === 'money') {
+        const amount = String($('gift-amount')?.value ?? this._giftDraft.amount ?? '').trim();
+        const ok = await cb('send', { toId, kind: 'money', amount });
+        if (ok) this._giftDraft.amount = '';
+      } else {
+        const uid = this._giftDraft.boxUid || $('gift-box')?.value || '';
+        if (!uid) {
+          this.callbacks.onNetworkToast?.('Выбери коробку для подарка.', 'bad');
+          return;
+        }
+        const ok = await cb('send', { toId, kind: 'box', uid });
+        if (ok) this._giftDraft.boxUid = '';
+      }
+      this._renderGiftTab();
+      return;
+    }
+    if (action === 'accept' || action === 'decline' || action === 'cancel') {
+      const gid = btn.dataset.gid || '';
+      if (!gid) return;
+      const ok = await cb(action, gid);
+      if (ok && (action === 'accept' || action === 'decline')) {
+        this._syncGiftModal(this._netState || NET_OFFLINE);
+      }
+      this._renderGiftTab();
+    }
+  }
+
+  _updateGiftSendState() {
+    const btn = document.getElementById('gift-send-btn');
+    if (!btn) return;
+    const ui = this._netState || NET_OFFLINE;
+    const players = (ui.players || []).filter((p) => !p.self && p.joined !== false);
+    const inv = this.state.inventory || [];
+    const hasTo = players.some((p) => p.id === this._giftDraft.toId);
+    const hasBox = inv.some((it) => it && it.uid === this._giftDraft.boxUid);
+    const can = ui.role !== 'offline' && hasTo && (this._giftDraft.kind === 'money' || hasBox);
+    btn.disabled = !can;
+  }
+
+  _renderGiftTab() {
+    const root = this.el.giftRoot;
+    if (!root) return;
+    const ui = this._netState || NET_OFFLINE;
+    const gifts = ui.gifts || { incoming: [], outgoing: [] };
+    const incoming = Array.isArray(gifts.incoming) ? gifts.incoming : [];
+    const outgoing = Array.isArray(gifts.outgoing) ? gifts.outgoing : [];
+    root.replaceChildren();
+    if (ui.role === 'offline') {
+      root.append(h('div', { class: 'gift-empty' },
+        h('b', {}, 'Ты пока не в сетевой игре.'),
+        h('span', {}, 'Открой вкладку «Сеть», создай комнату или подключись по коду — после этого здесь можно будет дарить коробки и монеты.'),
+      ));
+    }
+    const wrap = h('div', { class: 'gift-layout' });
+    if (ui.role !== 'offline') {
+      const players = (ui.players || []).filter((p) => !p.self && p.joined !== false);
+      if (!players.some((p) => p.id === this._giftDraft.toId)) this._giftDraft.toId = players[0]?.id || '';
+      const inv = this.state.inventory || [];
+      if (!inv.some((it) => it && it.uid === this._giftDraft.boxUid)) this._giftDraft.boxUid = inv[0]?.uid || '';
+      if (this._giftDraft.kind !== 'money') this._giftDraft.kind = 'box';
+
+      const form = h('div', { class: 'gift-card' }, h('h3', {}, '🎁 Подарить'));
+      if (!players.length) {
+        form.append(h('div', { class: 'net-hint' }, 'В комнате пока никого нет — пригласи друга по коду во вкладке «Сеть».'));
+      } else {
+        const toSelect = h('select', { id: 'gift-to', class: 'gift-select' });
+        for (const p of players) {
+          const label = p.role === 'host'
+            ? `${p.name || 'Игрок'} · хост`
+            : `${p.name || 'Игрок'} · гость ${p.guestNumber || ''}`;
+          const opt = h('option', { value: p.id }, label.trim());
+          if (p.id === this._giftDraft.toId) opt.selected = true;
+          toSelect.append(opt);
+        }
+        form.append(h('label', { class: 'net-label', for: 'gift-to' }, 'Кому подарить'), toSelect);
+        form.append(h('div', { class: 'gift-type-row' },
+          h('button', { type: 'button', class: `gift-type${this._giftDraft.kind === 'box' ? ' is-active' : ''}`, 'data-gift': 'type', 'data-kind': 'box' }, '📦 Коробка'),
+          h('button', { type: 'button', class: `gift-type${this._giftDraft.kind === 'money' ? ' is-active' : ''}`, 'data-gift': 'type', 'data-kind': 'money' }, '💰 Деньги'),
+        ));
+        if (this._giftDraft.kind === 'box') {
+          if (inv.length) {
+            const boxSelect = h('select', { id: 'gift-box', class: 'gift-select' });
+            for (const it of inv) {
+              const tier = Math.max(0, Math.min(RARITIES.length - 1, Math.round(Number(it.tier) || 0)));
+              const r = RARITIES[tier];
+              const opt = h('option', { value: it.uid }, `${r.name} · ${formatMoney(r.price)} ₽${it.upgraded ? ' · улучш.' : ''}`);
+              if (it.uid === this._giftDraft.boxUid) opt.selected = true;
+              boxSelect.append(opt);
+            }
+            form.append(h('label', { class: 'net-label', for: 'gift-box' }, 'Коробка из инвентаря'), boxSelect);
+          } else {
+            form.append(h('div', { class: 'net-hint net-hint--box' }, 'В инвентаре нет коробок — принеси коробку с Поля или выбери «Деньги».'));
+          }
+        } else {
+          form.append(
+            h('label', { class: 'net-label', for: 'gift-amount' }, 'Сумма подарка, ₽'),
+            h('input', {
+              id: 'gift-amount', class: 'gift-amount-input', type: 'number',
+              min: '1', step: '1', max: String(Math.max(1, Math.floor(this.state.coins))),
+              placeholder: 'например, 100', value: this._giftDraft.amount,
+            }),
+            h('div', { class: 'net-hint' }, `У тебя ${formatMoney(this.state.coins)} ₽.`),
+          );
+        }
+        const can = this._giftDraft.kind === 'money' || inv.length > 0;
+        form.append(h('div', { class: 'net-row' },
+          h('button', { id: 'gift-send-btn', class: 'btn btn--primary', type: 'button', 'data-gift': 'send', disabled: !can }, 'Отправить подарок'),
+        ));
+        form.append(h('div', { class: 'net-hint' }, 'Получатель должен подтвердить или отклонить подарок. До ответа коробка или монеты удерживаются; при отказе, отмене или истечении 60 секунд всё вернётся.'));
+      }
+      wrap.append(form);
+
+      const lists = h('div', { class: 'gift-lists' });
+      if (incoming.length) {
+        const sec = h('div', { class: 'gift-section' }, h('div', { class: 'net-label' }, `Входящие подарки (${incoming.length})`));
+        for (const g of incoming) {
+          const actions = h('div', { class: 'gift-item__actions' });
+          if (g.status === 'pending') {
+            actions.append(
+              h('button', { class: 'btn btn--small btn--primary', type: 'button', 'data-gift': 'accept', 'data-gid': g.gid }, 'Принять'),
+              h('button', { class: 'btn btn--small', type: 'button', 'data-gift': 'decline', 'data-gid': g.gid }, 'Отклонить'),
+            );
+          } else {
+            actions.append(h('span', { class: 'gift-item__status' }, 'Ожидаем подтверждение отправителя…'));
+          }
+          sec.append(h('div', { class: 'gift-item' },
+            h('div', { class: 'gift-item__icon' }, g.kind === 'money' ? '💰' : '📦'),
+            h('div', { class: 'gift-item__body' },
+              h('b', {}, `${g.fromName} → тебе`),
+              h('small', {}, this._giftDescription(g)),
+            ),
+            actions,
+          ));
+        }
+        lists.append(sec);
+      }
+      if (outgoing.length) {
+        const sec = h('div', { class: 'gift-section' }, h('div', { class: 'net-label' }, `Отправленные подарки (${outgoing.length})`));
+        for (const g of outgoing) {
+          sec.append(h('div', { class: 'gift-item' },
+            h('div', { class: 'gift-item__icon' }, g.kind === 'money' ? '💰' : '📦'),
+            h('div', { class: 'gift-item__body' },
+              h('b', {}, `Ты → ${g.toName}`),
+              h('small', {}, `${this._giftDescription(g)} · ждём подтверждения`),
+            ),
+            h('div', { class: 'gift-item__actions' },
+              h('button', { class: 'btn btn--small btn--ghost-danger', type: 'button', 'data-gift': 'cancel', 'data-gid': g.gid }, 'Отменить'),
+            ),
+          ));
+        }
+        lists.append(sec);
+      }
+      if (!incoming.length && !outgoing.length) {
+        lists.append(h('div', { class: 'net-hint' }, 'Активных подарков пока нет. Входящие появятся здесь и всплывающим окном, когда кто-то тебе что-то подарит.'));
+      }
+      wrap.append(lists);
+    }
+    root.append(wrap);
+    this._updateGiftSendState();
   }
 
   refreshSummary() {
@@ -948,6 +1258,8 @@ export class Menus {
 
   /** Force close (used on reset/fatal). */
   closeAll() {
+    this._giftModalGid = null;
+    this._hideGiftModal();
     if (this.isVideoModalOpen()) this.closeVideoModal(true);
     if (this._caughtActive) {
       const video = this.el.caughtVideo;
