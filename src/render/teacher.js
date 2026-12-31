@@ -211,6 +211,8 @@ export function createBiologyTeacher() {
   const teacher = {
     root,
     body,
+    // Exposed so the Field facade can show a bust of the teacher in a 6th-floor window.
+    parts: { bootL, bootR, skirtGroup, torso, armL, armR, headGroup, shadow },
     update(dt, { speed = 0, look = 0 } = {}) {
       const step = Math.max(0, Math.min(0.1, dt || 0));
       const moving = speed > 0.25;

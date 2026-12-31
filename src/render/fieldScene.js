@@ -8,6 +8,7 @@ import {
   meadowTexture,
 } from './textures.js';
 import { createLowPolyTree, createCrystal, createCloud, glowSprite } from './props.js';
+import { createBiologyTeacher } from './teacher.js';
 import { addFlatSurface } from './buildUtils.js';
 
 export function buildFieldScene(scene) {
@@ -117,30 +118,175 @@ export function buildFieldScene(scene) {
   }
 
   // -------------------------------------------------- hub facade at z = 20
+  // A tall, wide outer wall hides all inner building walls (hub rooms, side
+  // wings and the stair tower behind it) from every point of the Field.
   const facadeMat = new THREE.MeshStandardMaterial({ color: 0x9a9d9b, roughness: 0.9 });
   const facadeBrickMat = new THREE.MeshStandardMaterial({ color: 0x8a6a58, roughness: 0.92 });
-  const segHalf = halfW + 0.6 - 3.0;
-  const segCenter = (halfW + 0.6 + 3.0) / 2;
-  for (const sx of [-1, 1]) {
-    const seg = new THREE.Mesh(new THREE.BoxGeometry(segHalf, 4.8, 0.55), facadeBrickMat);
-    seg.position.set(sx * segCenter, 2.4, zStart + 0.02);
-    root.add(seg);
-    // windows on facade (decorative, dark with warm glints)
-    const winOffs = [-4.4, -1.5, 1.5, 4.4];
-    for (const wy of [2.2]) for (const off of winOffs) {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.1), facadeMat);
-      frame.position.set(sx * segCenter + off, wy, zStart + 0.31); root.add(frame);
-      const pane = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 1.04), new THREE.MeshStandardMaterial({ color: 0x243247, roughness: 0.15, metalness: 0.5, emissive: 0xffc36a, emissiveIntensity: 0.16 }));
-      pane.position.set(sx * segCenter + off, wy, zStart + 0.37); root.add(pane);
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.04, 0.03), facadeMat); bar.position.set(sx * segCenter + off, wy, zStart + 0.39); root.add(bar);
+  const facadeH = 26;
+  const facadeHalf = 38;
+  const doorHalf = 3.0;
+  const segHalf = facadeHalf - doorHalf;
+  const segCenter = (facadeHalf + doorHalf) / 2;
+  const winFrameGeo = new THREE.BoxGeometry(0.95, 1.25, 0.1);
+  const winPaneGeo = new THREE.PlaneGeometry(0.76, 1.04);
+  const winBarGeo = new THREE.BoxGeometry(0.04, 1.04, 0.03);
+  const winPaneMat = new THREE.MeshStandardMaterial({
+    color: 0x243247, roughness: 0.15, metalness: 0.5, emissive: 0xffc36a, emissiveIntensity: 0.16,
+  });
+  const winDarkMat = new THREE.MeshBasicMaterial({ color: 0x070b11 });
+  const winWoodMat = new THREE.MeshStandardMaterial({ color: 0x7b5a36, roughness: 0.92 });
+  const winWoodDarkMat = new THREE.MeshStandardMaterial({ color: 0x5c4227, roughness: 0.95 });
+  const winShardMat = new THREE.MeshStandardMaterial({
+    color: 0xb9dcf2, roughness: 0.1, metalness: 0.12, transparent: true, opacity: 0.42,
+    side: THREE.DoubleSide, depthWrite: false,
+  });
+  const plankGeo = new THREE.BoxGeometry(1.08, 0.15, 0.045);
+  const shardGeo = (points) => {
+    const shape = new THREE.Shape();
+    shape.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1]);
+    shape.closePath();
+    return new THREE.ShapeGeometry(shape);
+  };
+  const shardGeos = [
+    shardGeo([[-0.38, -0.52], [-0.13, -0.52], [-0.35, -0.17]]),
+    shardGeo([[0.38, -0.52], [0.17, -0.52], [0.31, -0.11], [0.38, -0.27]]),
+    shardGeo([[0.38, 0.52], [0.15, 0.52], [0.37, 0.07]]),
+  ];
+
+  // One bust of the biology teacher looking out of a 6th-floor window.
+  let facadeTeacher = null;
+  const addTeacherBust = (x, y, zBase) => {
+    if (facadeTeacher) return;
+    const t = createBiologyTeacher();
+    const parts = t.parts || {};
+    // Bust only: remove boots, skirt and the blob shadow; keep blouse, arms, head.
+    for (const key of ['bootL', 'bootR', 'skirtGroup', 'shadow']) {
+      const part = parts[key];
+      if (part && part.parent) part.parent.remove(part);
     }
-    colliders.push({ minX: sx > 0 ? 3 : -(halfW + 0.8), maxX: sx > 0 ? halfW + 0.8 : -3, minY: 0, maxY: 8, minZ: zStart - 0.3, maxZ: zStart + 0.4, tag: 'field-facade' });
+    if (parts.headGroup) {
+      parts.headGroup.rotation.x = 0.1; // looking slightly down at the Field
+      parts.headGroup.rotation.y = 0.08;
+    }
+    // Flatten front-to-back so she leans out of the window plane without
+    // sticking too far into the facade.
+    t.root.scale.z *= 0.55;
+    t.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(t.root);
+    const size = box.getSize(new THREE.Vector3());
+    const k = Math.min(0.98 / Math.max(0.01, size.y), 0.66 / Math.max(0.01, size.x));
+    t.root.scale.multiplyScalar(k);
+    t.root.updateMatrixWorld(true);
+    box.setFromObject(t.root);
+    const c = box.getCenter(new THREE.Vector3());
+    t.root.position.x += x - c.x;
+    t.root.position.y += (y - 0.04) - c.y;
+    t.root.position.z += (zBase + 0.36) - box.min.z;
+    root.add(t.root);
+    facadeTeacher = t;
+  };
+
+  const addFacadeWindow = (x, y, zBase, style = 'normal') => {
+    const frame = new THREE.Mesh(winFrameGeo, facadeMat);
+    frame.position.set(x, y, zBase + 0.29); root.add(frame);
+    if (style === 'teacher') {
+      // Dark interior behind the open window, a sill, and the teacher looking out.
+      const back = new THREE.Mesh(winPaneGeo, winDarkMat);
+      back.scale.set(1.04, 1.06, 1);
+      back.position.set(x, y, zBase + 0.35); root.add(back);
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.07, 0.18), facadeMat);
+      sill.position.set(x, y - 0.69, zBase + 0.34); root.add(sill);
+      addTeacherBust(x, y, zBase);
+      return;
+    }
+    if (style === 'broken') {
+      const pane = new THREE.Mesh(winPaneGeo, winDarkMat);
+      pane.position.set(x, y, zBase + 0.35); root.add(pane);
+      for (let i = 0; i < shardGeos.length; i++) {
+        const shard = new THREE.Mesh(shardGeos[i], winShardMat);
+        shard.position.set(x, y, zBase + 0.356);
+        shard.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.05;
+        root.add(shard);
+      }
+      return;
+    }
+    if (style === 'boarded') {
+      const pane = new THREE.Mesh(winPaneGeo, winDarkMat);
+      pane.position.set(x, y, zBase + 0.35); root.add(pane);
+      const planks = [
+        { dy: 0.27, rot: -0.42, len: 1.0, mat: winWoodMat },
+        { dy: -0.05, rot: 0.34, len: 1.12, mat: winWoodDarkMat },
+        { dy: -0.33, rot: -0.2, len: 0.96, mat: winWoodMat },
+      ];
+      for (const p of planks) {
+        const plank = new THREE.Mesh(plankGeo, p.mat);
+        plank.position.set(x, y + p.dy, zBase + 0.382);
+        plank.rotation.z = p.rot;
+        plank.scale.x = p.len / 1.08;
+        root.add(plank);
+      }
+      return;
+    }
+    const pane = new THREE.Mesh(winPaneGeo, winPaneMat);
+    pane.position.set(x, y, zBase + 0.35); root.add(pane);
+    const bar = new THREE.Mesh(winBarGeo, facadeMat);
+    bar.position.set(x, y, zBase + 0.37); root.add(bar);
+  };
+
+  const winRows = [2.2, 5.9, 9.6, 13.3, 17.0, 20.7, 24.4].filter((y) => y + 0.66 < facadeH);
+  const winStep = 4.1;
+  const winMargin = 2.0;
+  const winCols = Math.max(1, Math.floor((segHalf - winMargin * 2) / winStep) + 1);
+  const winStart = -((winCols - 1) * winStep) / 2;
+  const zBase = zStart + 0.02;
+  // Hand-picked visible windows (teacher on the 6th row = 6th floor, right side
+  // just next to the central exit; the rest are mixed deterministically).
+  const forcedWindowStyles = new Map([
+    ['1|5|1', 'teacher'],
+    ['-1|0|6', 'broken'],
+    ['1|1|0', 'broken'],
+    ['-1|3|7', 'broken'],
+    ['1|0|1', 'boarded'],
+    ['-1|2|6', 'boarded'],
+    ['1|4|0', 'boarded'],
+    ['-1|5|5', 'boarded'],
+  ]);
+  const windowStyle = (sx, ri, ci) => {
+    const key = `${sx}|${ri}|${ci}`;
+    if (forcedWindowStyles.has(key)) return forcedWindowStyles.get(key);
+    const h = (Math.imul(ri + 11, 73856093) ^ Math.imul(ci + 7, 19349663)
+      ^ (sx > 0 ? 83492791 : 2654435761)) >>> 0;
+    const v = (h % 1000) / 1000;
+    if (v < 0.09) return 'broken';
+    if (v < 0.18) return 'boarded';
+    return 'normal';
+  };
+  for (const sx of [-1, 1]) {
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(segHalf, facadeH, 0.55), facadeBrickMat);
+    seg.position.set(sx * segCenter, facadeH / 2, zBase);
+    root.add(seg);
+    for (let ri = 0; ri < winRows.length; ri++) {
+      const wy = winRows[ri];
+      for (let c = 0; c < winCols; c++) {
+        const wx = sx * segCenter + winStart + c * winStep;
+        addFacadeWindow(wx, wy, zBase, windowStyle(sx, ri, c));
+      }
+    }
+    colliders.push({
+      minX: sx > 0 ? doorHalf : -(facadeHalf + 0.4), maxX: sx > 0 ? facadeHalf + 0.4 : -doorHalf,
+      minY: 0, maxY: facadeH, minZ: zStart - 0.3, maxZ: zStart + 0.4, tag: 'field-facade',
+    });
   }
-  // lintel above opening
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(7.0, 1.8, 0.58), facadeBrickMat);
-  lintel.position.set(0, 3.9, zStart + 0.02);
+  // upper wall above the field exit (with its own column of windows)
+  const lintelH = facadeH - 3.0;
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorHalf * 2, lintelH, 0.58), facadeBrickMat);
+  lintel.position.set(0, 3.0 + lintelH / 2, zBase);
   root.add(lintel);
-  colliders.push({ minX: -3.2, maxX: 3.2, minY: 3.0, maxY: 8, minZ: zStart - 0.3, maxZ: zStart + 0.4, tag: 'field-facade-lintel' });
+  for (let ri = 1; ri < winRows.length; ri++) {
+    addFacadeWindow(0, winRows[ri], zBase, windowStyle(0, ri, 0));
+  }
+  colliders.push({ minX: -3.2, maxX: 3.2, minY: 3.0, maxY: facadeH, minZ: zStart - 0.3, maxZ: zStart + 0.4, tag: 'field-facade-lintel' });
   // big sign on the facade over exit
   {
     const { canvas, ctx } = makeCanvas(1024, 220);
