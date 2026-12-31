@@ -407,6 +407,24 @@ kbd {
 .net-player__name { color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .net-player__role { margin-left: auto; font: 600 10.5px/1.2 var(--font-body); color: var(--muted); white-space: nowrap; }
 .net-note { padding: 9px 12px; border-radius: 12px; background: rgba(255, 207, 74, .06); border: 1px solid rgba(255, 207, 74, .18); font: 600 11px/1.45 var(--font-body); color: #c9c2ab; }
+.net-card--main { border-color: rgba(53, 208, 127, .32); background: linear-gradient(165deg, rgba(53, 208, 127, .08), rgba(255, 255, 255, .035) 55%); }
+.net-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.net-join-row { display: flex; align-items: stretch; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.net-room-input { flex: 1 1 160px; min-width: 0; padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line-strong); background: #0d1117; color: #ffe08a; font: 700 17px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: .12em; text-transform: uppercase; outline: none; }
+.net-room-input::placeholder { color: #5d6878; letter-spacing: .08em; }
+.net-room-input:focus { border-color: rgba(255, 207, 74, .7); box-shadow: 0 0 0 3px rgba(255, 207, 74, .14); }
+.net-room-code { padding: 12px 14px; border-radius: 12px; border: 1px dashed rgba(255, 207, 74, .5); background: #0d1117; color: #ffe08a; font: 700 25px/1.2 ui-monospace, 'Cascadia Mono', Consolas, monospace; letter-spacing: .12em; text-align: center; user-select: all; word-break: break-all; }
+.net-manual { padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); }
+.net-manual summary { cursor: pointer; font: 700 12px/1.3 var(--font-body); color: #c2cad7; outline: none; }
+.net-manual summary:hover { color: #fff; }
+.net-manual[open] summary { margin-bottom: 8px; }
+.net-manual .net-card__actions { margin-top: 8px; }
+.net-look { display: flex; align-items: center; gap: 9px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, .035); border: 1px solid var(--line); font: 700 12px/1.3 var(--font-body); color: #dbe2ec; }
+.net-look__swatch { width: 20px; height: 20px; flex: 0 0 20px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .35); box-shadow: 0 0 0 2px rgba(0, 0, 0, .35); display: inline-grid; place-items: center; font-size: 11px; }
+.net-look__swatch.is-host { background: #f5f2ea; color: #9a7b12; }
+.net-look__text { min-width: 0; }
+.net-player__swatch { width: 13px; height: 13px; flex: 0 0 13px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .45); box-shadow: 0 0 0 2px rgba(0, 0, 0, .3); }
+.net-player__swatch.is-empty { background: rgba(255, 255, 255, .14); border-style: dashed; }
 
 /* edits */
 .edits-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 18px; margin-bottom: 16px; }
@@ -767,8 +785,10 @@ button, .upgrade-card, .inv-slot, .pause-tab { touch-action: manipulation; }
 .touch-device .net-methods { grid-template-columns: 1fr; gap: 8px; }
 .touch-device .net-card { padding: 12px; }
 .touch-device .net-card h3 { font-size: 16px; }
-.touch-device .net-card__actions .btn, .touch-device .net-row .btn { min-height: 40px; }
+.touch-device .net-card__actions .btn, .touch-device .net-row .btn, .touch-device .net-join-row .btn { min-height: 40px; }
 .touch-device .net-code { font-size: 10.5px; }
+.touch-device .net-room-input { font-size: 16px; }
+.touch-device .net-room-code { font-size: 21px; }
 .touch-device .edits-head { flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
 .touch-device .edits-head h2 { font-size: 19px; }
 .touch-device .edits-summary { text-align: left; padding: 6px 10px; }

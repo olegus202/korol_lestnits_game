@@ -1,20 +1,30 @@
 // Multiplayer transports.
 //
-// Two ways to connect without installing programs, registering anywhere or
-// running a signaling/relay server:
+// Three serverless ways to connect (no programs to install, no accounts):
 //   1. BroadcastChannel — two or more tabs of the same browser (zero setup).
-//   2. WebRTC DataChannel with manual copy-paste signaling codes.
-//      Invite/answer codes are still transferred by hand (no signaling server),
-//      but public STUN servers are used only to discover each peer's public
-//      address so ICE can hole-punch across different networks (home Wi-Fi /
-//      mobile internet). No traffic goes through those servers; on strict
-//      symmetric NAT / CGNAT a direct connection may still fail — there is no
-//      TURN relay by design.
+//   2. One-code WebRTC: the host gets a short room code, the guest enters it
+//      and connects immediately. Offer/answer are exchanged automatically over
+//      free public MQTT brokers (see MqttSignaling.js); public STUN and TURN
+//      (Open Relay) handle NAT traversal. Game traffic itself is always direct
+//      P2P over the encrypted WebRTC DataChannel.
+//   3. Manual WebRTC: invite/answer codes are copied by hand (works even when
+//      the public signaling brokers are blocked).
 //
 // Host side is a star: every guest keeps one link to the host, the host
 // relays state between guests. `sendTo` / `broadcast` / callbacks are uniform
 // for both transports so the multiplayer controller does not care which one
 // is used.
+//
+// Two WebRTC flavors are provided:
+//   - WebRtcHostTransport / WebRtcGuestTransport: legacy manual offer/answer
+//     copy-paste (works without any signaling service, needs two codes).
+//   - AutoWebRtcHostTransport / AutoWebRtcGuestTransport: one short room code;
+//     offer/answer are exchanged automatically over free public MQTT brokers
+//     (see MqttSignaling.js), so the guest just enters the code and connects.
+
+import {
+  MqttSignaling, generateRoomCode, normalizeRoomCode, isValidRoomCode, roomTopic,
+} from './MqttSignaling.js';
 
 const CHANNEL_NAME = 'korol-lestnits-mp-v1';
 const SIGNAL_PREFIX = 'KL1:';
@@ -22,13 +32,27 @@ const COMPACT_PREFIX = 'KL2:';
 const ICE_TIMEOUT_MS = 3500;
 const MAX_CANDIDATES = 12;
 
-// Public STUN servers (only for finding the public IP:port of a peer).
+// Public STUN/TURN servers. STUN only discovers the peer's public IP:port;
+// TURN is a fallback relay for strict NAT/CGNAT when a direct P2P path cannot
+// be found (the public Open Relay project, no account required). Game traffic
+// stays encrypted end-to-end inside WebRTC DTLS; STUN/TURN never see it.
 const STUN_URLS = [
   'stun:stun.l.google.com:19302',
   'stun:stun1.l.google.com:19302',
   'stun:stun.cloudflare.com:3478',
 ];
-const RTC_CONFIG = { iceServers: [{ urls: STUN_URLS }] };
+const TURN_URLS = [
+  'turn:openrelay.metered.ca:80',
+  'turn:openrelay.metered.ca:443',
+  'turn:openrelay.metered.ca:443?transport=tcp',
+];
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: STUN_URLS },
+    { urls: TURN_URLS, username: 'openrelayproject', credential: 'openrelayproject' },
+  ],
+  iceCandidatePoolSize: 2,
+};
 
 // ---------------------------------------------------------------------------
 // Signaling code codec (JSON -> deflate-raw -> base64url)
@@ -463,7 +487,7 @@ export class BroadcastGuestTransport {
 }
 
 // ===========================================================================
-// WebRTC DataChannel with manual signaling (no ICE servers)
+// WebRTC DataChannel with manual copy-paste signaling (legacy fallback)
 // ===========================================================================
 export class WebRtcHostTransport {
   constructor() {
@@ -691,5 +715,405 @@ export class WebRtcGuestTransport {
   close() {
     this._closed = true;
     this._cleanupConnection();
+  }
+}
+
+// ===========================================================================
+// WebRTC DataChannel with one-code automatic signaling (public MQTT brokers)
+// ===========================================================================
+export class AutoWebRtcHostTransport {
+  constructor() {
+    this.kind = 'webrtc';
+    this.hostId = randomId('h');
+    this.roomCode = '';
+    this.pending = new Map();   // sid -> { sid, guestId, pc, dc, open, offerMsg, lastOfferAt, timer }
+    this.peers = new Map();     // sid -> { pc, dc, guestId, open }
+    this.guestLinks = new Map(); // guestId -> sid
+    this.onPeerOpen = null;
+    this.onMessage = null;
+    this.onPeerClose = null;
+    this.onError = null;
+    this._sig = null;
+    this._topics = null;
+    this._closed = false;
+    this._started = false;
+  }
+
+  async start() {
+    if (this._started) return this.roomCode;
+    if (typeof RTCPeerConnection === 'undefined') {
+      throw new Error('WebRTC не поддерживается этим браузером.');
+    }
+    this._closed = false;
+    this._started = true;
+    this.roomCode = generateRoomCode();
+    const root = roomTopic(this.roomCode);
+    this._topics = {
+      join: `${root}/join`,
+      answer: `${root}/answer`,
+      offer: `${root}/offer`,
+    };
+    this._sig = new MqttSignaling({
+      onMessage: (topic, payload) => this._onSignal(topic, payload),
+    });
+    this._sig.subscribe(this._topics.join);
+    this._sig.subscribe(this._topics.answer);
+    try {
+      await this._sig.connect();
+    } catch (err) {
+      this.close();
+      throw new Error('Не удалось подключиться к сервису автоматического подключения. Проверь интернет или используй ручной режим.');
+    }
+    if (this._closed) throw new Error('Комната закрыта.');
+    return this.roomCode;
+  }
+
+  _onSignal(topic, raw) {
+    if (this._closed || !this._topics) return;
+    let msg;
+    try { msg = JSON.parse(String(raw)); } catch { return; }
+    if (!msg || msg.v !== 3) return;
+    if (topic === this._topics.join && msg.t === 'join') this._onJoin(msg);
+    else if (topic === this._topics.answer && msg.t === 'answer') this._onAnswer(msg);
+  }
+
+  _onJoin(msg) {
+    const guestId = String(msg.from || '');
+    if (!/^[A-Za-z0-9_-]{4,48}$/.test(guestId)) return;
+    const existingSid = this.guestLinks.get(guestId);
+    if (existingSid) {
+      if (this.peers.has(existingSid)) return; // already connected
+      const pending = this.pending.get(existingSid);
+      if (pending) {
+        const now = Date.now();
+        if (pending.offerMsg && now - pending.lastOfferAt > 700) {
+          pending.lastOfferAt = now;
+          this._sig?.publish(this._topics.offer, JSON.stringify(pending.offerMsg));
+        }
+        return;
+      }
+      this.guestLinks.delete(guestId);
+    }
+    if (this.pending.size + this.peers.size >= 12) return;
+
+    const sid = randomId('p');
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    const entry = {
+      sid, guestId, pc, dc: null, open: false,
+      offerMsg: null, lastOfferAt: 0, timer: null,
+    };
+    this.pending.set(sid, entry);
+    this.guestLinks.set(guestId, sid);
+    const dc = pc.createDataChannel('korol', { ordered: true });
+    entry.dc = dc;
+    this._wireChannel(sid, entry, dc);
+    pc.onconnectionstatechange = () => {
+      const st = pc.connectionState;
+      if (st !== 'failed' && st !== 'closed') return;
+      if (this.pending.has(sid)) this._dropPending(sid);
+      else if (this.peers.has(sid)) this._peerGone(sid);
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState !== 'failed') return;
+      if (this.pending.has(sid)) this._dropPending(sid);
+      else if (this.peers.has(sid)) this._peerGone(sid);
+    };
+    entry.timer = setTimeout(() => {
+      if (this.pending.has(sid)) this._dropPending(sid);
+    }, 25000);
+
+    (async () => {
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        await waitIceGathering(pc);
+        if (this._closed || this.pending.get(sid) !== entry) return;
+        entry.offerMsg = {
+          v: 3, t: 'offer', to: guestId, sid,
+          sdp: pc.localDescription.sdp,
+        };
+        entry.lastOfferAt = Date.now();
+        this._sig?.publish(this._topics.offer, JSON.stringify(entry.offerMsg));
+      } catch {
+        if (this.pending.has(sid)) this._dropPending(sid);
+      }
+    })();
+  }
+
+  _onAnswer(msg) {
+    const sid = String(msg.sid || '');
+    const entry = this.pending.get(sid);
+    if (!entry || entry.answered) return;
+    if (String(msg.from || '') !== entry.guestId) return;
+    if (!msg.sdp) return;
+    entry.answered = true;
+    entry.pc.setRemoteDescription({ type: 'answer', sdp: String(msg.sdp) }).catch(() => {
+      if (this.pending.has(sid)) this._dropPending(sid);
+    });
+  }
+
+  _wireChannel(sid, entry, dc) {
+    dc.onopen = () => {
+      if (this._closed) {
+        try { dc.close(); } catch { /* ignore */ }
+        return;
+      }
+      entry.open = true;
+      if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+      if (this.pending.get(sid) !== entry) return;
+      this.pending.delete(sid);
+      this.peers.set(sid, { pc: entry.pc, dc, guestId: entry.guestId, open: true });
+      this.onPeerOpen?.(sid);
+    };
+    dc.onmessage = (ev) => {
+      if (!this.peers.has(sid)) return;
+      const msg = parseMessage(ev.data);
+      if (msg) this.onMessage?.(sid, msg);
+    };
+    dc.onclose = () => {
+      if (this.peers.has(sid)) this._peerGone(sid);
+      else if (this.pending.has(sid)) this._dropPending(sid);
+    };
+    dc.onerror = () => { /* onclose / connection state handles cleanup */ };
+  }
+
+  _dropPending(sid) {
+    const entry = this.pending.get(sid);
+    if (!entry) return;
+    this.pending.delete(sid);
+    if (entry.timer) clearTimeout(entry.timer);
+    if (this.guestLinks.get(entry.guestId) === sid) this.guestLinks.delete(entry.guestId);
+    try { entry.dc?.close(); } catch { /* ignore */ }
+    try { entry.pc.close(); } catch { /* ignore */ }
+  }
+
+  _peerGone(sid) {
+    const peer = this.peers.get(sid);
+    if (!peer) {
+      if (this.pending.has(sid)) this._dropPending(sid);
+      return;
+    }
+    this.peers.delete(sid);
+    if (this.guestLinks.get(peer.guestId) === sid) this.guestLinks.delete(peer.guestId);
+    try { peer.dc.close(); } catch { /* ignore */ }
+    try { peer.pc.close(); } catch { /* ignore */ }
+    this.onPeerClose?.(sid);
+  }
+
+  sendTo(peerId, data) {
+    const peer = this.peers.get(peerId);
+    if (!peer || peer.dc.readyState !== 'open') return;
+    try { peer.dc.send(JSON.stringify(data)); } catch { /* ignore */ }
+  }
+
+  broadcast(data) {
+    for (const id of this.peers.keys()) this.sendTo(id, data);
+  }
+
+  dropPeer(peerId) {
+    const peer = this.peers.get(peerId);
+    if (!peer) return;
+    this.peers.delete(peerId);
+    if (this.guestLinks.get(peer.guestId) === peerId) this.guestLinks.delete(peer.guestId);
+    try { peer.dc.close(); } catch { /* ignore */ }
+    try { peer.pc.close(); } catch { /* ignore */ }
+  }
+
+  close() {
+    if (this._closed && !this._sig && !this.pending.size && !this.peers.size) return;
+    this._closed = true;
+    try { this._sig?.close(); } catch { /* ignore */ }
+    this._sig = null;
+    for (const sid of [...this.pending.keys()]) this._dropPending(sid);
+    for (const peer of this.peers.values()) {
+      try { peer.dc.close(); } catch { /* ignore */ }
+      try { peer.pc.close(); } catch { /* ignore */ }
+    }
+    this.peers.clear();
+    this.guestLinks.clear();
+    this.onPeerOpen = null;
+    this.onMessage = null;
+    this.onPeerClose = null;
+    this.onError = null;
+  }
+}
+
+export class AutoWebRtcGuestTransport {
+  constructor() {
+    this.kind = 'webrtc';
+    this._pc = null;
+    this._dc = null;
+    this._sid = null;
+    this._guestId = randomId('g');
+    this._sig = null;
+    this._topics = null;
+    this._joinTimer = null;
+    this._openTimer = null;
+    this._closed = false;
+    this.onOpen = null;
+    this.onMessage = null;
+    this.onClose = null;
+    this.onError = null;
+  }
+
+  async connect(roomCode) {
+    if (this._closed) throw new Error('Соединение отменено.');
+    const normalized = normalizeRoomCode(roomCode);
+    if (!isValidRoomCode(normalized)) {
+      throw new Error('Неверный код комнаты. Нужен код из 8 символов, который показывает хост (например, ABCD-EFGH).');
+    }
+    if (typeof RTCPeerConnection === 'undefined') {
+      throw new Error('WebRTC не поддерживается этим браузером.');
+    }
+    const root = roomTopic(normalized);
+    this._topics = {
+      join: `${root}/join`,
+      answer: `${root}/answer`,
+      offer: `${root}/offer`,
+    };
+    this._sig = new MqttSignaling({
+      onMessage: (topic, payload) => this._onSignal(topic, payload),
+    });
+    this._sig.subscribe(this._topics.offer);
+    try {
+      await this._sig.connect();
+    } catch {
+      this._cleanup();
+      this._closed = true;
+      throw new Error('Не удалось подключиться к сервису автоматического подключения. Проверь интернет или используй ручной режим.');
+    }
+    if (this._closed) {
+      this._cleanup();
+      throw new Error('Соединение отменено.');
+    }
+    this._startJoinLoop();
+    this._openTimer = setTimeout(() => {
+      if (this._closed) return;
+      if (!this._dc || this._dc.readyState !== 'open') {
+        this._fail('Хост не ответил. Проверь код комнаты и попробуй ещё раз.');
+      }
+    }, 30000);
+    return true;
+  }
+
+  _startJoinLoop() {
+    this._stopJoinLoop();
+    const sendJoin = () => {
+      if (this._closed || this._sid) return;
+      this._sig?.publish(this._topics.join, JSON.stringify({
+        v: 3, t: 'join', from: this._guestId,
+      }));
+    };
+    sendJoin();
+    this._joinTimer = setInterval(sendJoin, 1300);
+  }
+
+  _stopJoinLoop() {
+    if (this._joinTimer) { clearInterval(this._joinTimer); this._joinTimer = null; }
+  }
+
+  _onSignal(topic, raw) {
+    if (this._closed || !this._topics || topic !== this._topics.offer) return;
+    let msg;
+    try { msg = JSON.parse(String(raw)); } catch { return; }
+    if (!msg || msg.v !== 3 || msg.t !== 'offer') return;
+    if (msg.to !== this._guestId || !msg.sdp || !msg.sid) return;
+    if (this._sid) return; // already handling an offer / connected
+    this._sid = String(msg.sid);
+    this._stopJoinLoop();
+    void this._handleOffer(msg);
+  }
+
+  async _handleOffer(msg) {
+    const pc = new RTCPeerConnection(RTC_CONFIG);
+    this._pc = pc;
+    pc.ondatachannel = (ev) => {
+      if (this._pc !== pc) return;
+      this._dc = ev.channel;
+      this._wireChannel(ev.channel, pc);
+    };
+    pc.onconnectionstatechange = () => {
+      if (this._pc !== pc) return;
+      const st = pc.connectionState;
+      if (st === 'failed' || st === 'closed') this._connectionFailed(pc);
+    };
+    pc.oniceconnectionstatechange = () => {
+      if (this._pc !== pc) return;
+      if (pc.iceConnectionState === 'failed') this._connectionFailed(pc);
+    };
+    try {
+      await pc.setRemoteDescription({ type: 'offer', sdp: String(msg.sdp) });
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await waitIceGathering(pc);
+      if (this._closed || this._pc !== pc) return;
+      this._sig?.publish(this._topics.answer, JSON.stringify({
+        v: 3, t: 'answer', from: this._guestId, sid: this._sid, sdp: pc.localDescription.sdp,
+      }));
+    } catch {
+      if (this._pc === pc) this._fail('Не удалось создать ответ. Попробуй подключиться ещё раз.');
+    }
+  }
+
+  _wireChannel(dc, pc) {
+    dc.onopen = () => {
+      if (this._closed || this._pc !== pc) return;
+      if (this._openTimer) { clearTimeout(this._openTimer); this._openTimer = null; }
+      // P2P is up; the signaling channel is no longer needed.
+      try { this._sig?.close(); } catch { /* ignore */ }
+      this._sig = null;
+      this.onOpen?.();
+    };
+    dc.onmessage = (ev) => {
+      if (this._closed) return;
+      const msg = parseMessage(ev.data);
+      if (msg) this.onMessage?.(msg);
+    };
+    dc.onclose = () => {
+      if (this._pc === pc) this._handleClosed();
+    };
+    dc.onerror = () => { /* handled by onclose */ };
+  }
+
+  _connectionFailed(pc) {
+    if (this._pc !== pc) return;
+    if (this._dc && this._dc.readyState === 'open') return;
+    this._fail('Не удалось соединиться с хостом. Проверь код комнаты, сеть и попробуй ещё раз.');
+  }
+
+  _handleClosed() {
+    if (this._closed) return;
+    this._closed = true;
+    this._cleanup();
+    this.onClose?.();
+  }
+
+  _fail(message) {
+    if (this._closed) return;
+    this._closed = true;
+    this._cleanup();
+    this.onError?.(message);
+    this.onClose?.();
+  }
+
+  _cleanup() {
+    this._stopJoinLoop();
+    if (this._openTimer) { clearTimeout(this._openTimer); this._openTimer = null; }
+    try { this._sig?.close(); } catch { /* ignore */ }
+    this._sig = null;
+    if (this._dc) { try { this._dc.close(); } catch { /* ignore */ } }
+    if (this._pc) { try { this._pc.close(); } catch { /* ignore */ } }
+    this._dc = null;
+    this._pc = null;
+  }
+
+  send(data) {
+    if (this._closed || !this._dc || this._dc.readyState !== 'open') return;
+    try { this._dc.send(JSON.stringify(data)); } catch { /* ignore */ }
+  }
+
+  close() {
+    this._closed = true;
+    this._cleanup();
   }
 }

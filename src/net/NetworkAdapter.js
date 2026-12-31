@@ -1,10 +1,11 @@
 // Network protocol version + legacy local transport boundary.
 //
-// Real serverless multiplayer lives in Multiplayer.js (host-authoritative star
-// over BroadcastChannel / manual-signaling WebRTC DataChannel, see
-// WebRtcTransport.js). Only NET_PROTOCOL_VERSION is used from this file by the
-// multiplayer layer; LocalAdapter/createNetworkAdapter are kept for backwards
-// compatibility and local tooling.
+// Real multiplayer lives in Multiplayer.js (host-authoritative star over
+// BroadcastChannel or WebRTC DataChannel — one-code auto signaling or manual
+// copy-paste codes, see WebRtcTransport.js / MqttSignaling.js). Only
+// NET_PROTOCOL_VERSION is used from this file by the multiplayer layer;
+// LocalAdapter/createNetworkAdapter are kept for backwards compatibility and
+// local tooling.
 
 export const NET_PROTOCOL_VERSION = 1;
 

@@ -321,6 +321,8 @@ function onNetRoleChange(role) {
     field.setNetworkMode('local');
     appliedGuestSeq = 0;
   }
+  // Host stays in the plain white shirt; guests wear their assigned hoodie.
+  try { character?.setHoodie?.(role === 'guest' ? (mp?.selfHoodie || null) : null); } catch { /* ignore */ }
   remotePlayers?.clear();
   currentSlot = null;
   if (started) {
@@ -340,7 +342,9 @@ async function handleNetworkAction(action, payload) {
     case 'hostBroadcast': await mp.hostBroadcast(); return true;
     case 'joinBroadcast': await mp.joinBroadcast(); return true;
     case 'hostWebrtc': await mp.hostWebrtc(); return true;
-    case 'joinWebrtc': mp.joinWebrtc(); return true;
+    case 'joinWebrtc': return await mp.joinWebrtc(String(payload || ''));
+    case 'hostWebrtcManual': await mp.hostWebrtcManual(); return true;
+    case 'joinWebrtcManual': mp.joinWebrtcManual(); return true;
     case 'createInvite': await mp.createInvite(); return true;
     case 'acceptAnswer': return await mp.acceptAnswer(String(payload || ''));
     case 'createAnswer': return await mp.createAnswer(String(payload || ''));
@@ -356,6 +360,9 @@ function createMultiplayer() {
       onRoomChange: (ui) => { try { menus?.setNetworkState(ui); } catch { /* UI must not break net */ } },
       onNotice: (text, kind) => { try { hud?.toast(text, kind || 'info', 3800); } catch { /* ignore */ } },
       onRoleChange: onNetRoleChange,
+      onSelfHoodieChange: (key) => {
+        try { character?.setHoodie?.(mp?.role === 'guest' ? (key || null) : null); } catch { /* ignore */ }
+      },
       onWorldUpdate: () => { try { syncMultiplayerVisuals(0.1); } catch { /* ignore */ } },
       getFieldSnapshot: () => (field ? field.getSnapshot() : { slots: [], monsters: [] }),
       onPickupRequest: (peerId, slotIndex, pos) => (

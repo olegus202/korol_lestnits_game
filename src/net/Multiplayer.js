@@ -2,8 +2,11 @@
 //
 // Topology: host-authoritative star. One player hosts a room (their browser
 // owns the shared Field: boxes, monsters, chases, respawns), guests connect to
-// the host either through BroadcastChannel (same browser tabs) or through a
-// WebRTC DataChannel established with manual copy-paste invite/answer codes.
+// the host through BroadcastChannel (same browser tabs), through a WebRTC
+// DataChannel established with one short room code (auto signaling over public
+// MQTT brokers), or with manual copy-paste invite/answer codes as a fallback.
+// Multiplayer look: the host wears no hoodie (white shirt); guests get hoodies
+// by join order — guest 1 red, guest 2 green, etc. (16 Minecraft-like colors).
 //
 // Everything personal stays local: coins, inventory, upgrades, edits and the
 // Entrance shift are saved in each player's own localStorage. Over the network
@@ -18,7 +21,10 @@ import { NET_PROTOCOL_VERSION } from './NetworkAdapter.js';
 import {
   BroadcastHostTransport, BroadcastGuestTransport,
   WebRtcHostTransport, WebRtcGuestTransport,
+  AutoWebRtcHostTransport, AutoWebRtcGuestTransport,
 } from './WebRtcTransport.js';
+import { HOODIES, getGuestHoodieKey } from '../core/rules.js';
+import { normalizeRoomCode } from './MqttSignaling.js';
 
 const TICK_INTERVAL = 1 / 12;
 const NAME_KEY = 'korol-lestnits-name-v1';
@@ -102,10 +108,15 @@ function normalizePublicPlayer(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = String(raw.id || '');
   if (!id) return null;
+  const role = raw.role === 'host' ? 'host' : 'guest';
+  const hoodie = role === 'guest' && typeof raw.hoodie === 'string' && HOODIES[raw.hoodie]
+    ? raw.hoodie : null;
   return {
     id,
     name: sanitizeName(raw.name),
-    role: raw.role === 'host' ? 'host' : 'guest',
+    role,
+    hoodie,
+    guestNumber: role === 'guest' ? clampInt(raw.guestNumber, 0, 0, 99) : 0,
     paused: raw.paused ? 1 : 0,
     x: round2(clampNum(raw.x, 0, -500, 500)),
     y: round2(clampNum(raw.y, 0, -30, 90)),
@@ -129,15 +140,18 @@ export class MultiplayerController {
 
     this.role = 'offline';        // 'offline' | 'host' | 'guest'
     this.transportKind = null;    // 'broadcast' | 'webrtc' | null
+    this.webrtcMode = null;       // 'auto' (one room code) | 'manual' (two copy-paste codes) | null
     this.phase = 'offline';       // 'offline' | 'hosting' | 'connecting' | 'guest-input' | 'guest-waiting' | 'connected'
     this.transport = null;
     this.selfId = null;
     this.hostId = null;
-    this.peers = new Map();       // host: peerId -> { id, name, joined, state }
+    this.selfHoodie = null;       // guest: assigned hoodie key; host: null (white shirt)
+    this.peers = new Map();       // host: peerId -> { id, name, joined, state, guestNumber, hoodie }
     this.world = null;            // host: built locally; guest: latest STATE/WELCOME { seq, players, field }
     this.worldSeq = 0;
     this.inviteCode = '';
     this.answerCode = '';
+    this.roomCode = '';
     this.error = '';
     this.busy = false;
     this._tickAcc = 0;
@@ -176,7 +190,47 @@ export class MultiplayerController {
     }
   }
 
+  /** One-code WebRTC host: connects signaling and returns a short room code. */
   async hostWebrtc() {
+    if (this.role !== 'offline' || this.busy) return;
+    if (typeof RTCPeerConnection === 'undefined') {
+      this.error = 'WebRTC не поддерживается этим браузером. Используй способ «В двух вкладках этого браузера».';
+      this._emit();
+      return;
+    }
+    this.busy = true; this.error = '';
+    this._emit();
+    const t = new AutoWebRtcHostTransport();
+    this._bindHostTransport(t);
+    this.transport = t;
+    this.transportKind = 'webrtc';
+    this.webrtcMode = 'auto';
+    this.role = 'host';
+    this.phase = 'hosting';
+    this.hostId = t.hostId;
+    this.selfId = t.hostId;
+    this.selfHoodie = null;
+    this.inviteCode = '';
+    this.answerCode = '';
+    this.world = null;
+    this.handlers.onRoleChange?.('host', 'offline');
+    try {
+      const code = await t.start();
+      if (this.role !== 'host' || this.transport !== t) return;
+      this.inviteCode = code;
+      this.roomCode = code;
+      this.busy = false;
+      this.handlers.onNotice?.('Комната создана! Отправь код другу — он введёт его и сразу подключится.', 'info');
+      this._emit();
+    } catch (err) {
+      if (this.role === 'host' && this.transport === t) {
+        this._fail(err?.message || 'Не удалось создать комнату.');
+      }
+    }
+  }
+
+  /** Legacy manual host flow: invite code -> answer code. */
+  async hostWebrtcManual() {
     if (this.role !== 'offline' || this.busy) return;
     if (typeof RTCPeerConnection === 'undefined') {
       this.error = 'WebRTC не поддерживается этим браузером. Используй способ «В двух вкладках этого браузера».';
@@ -190,10 +244,12 @@ export class MultiplayerController {
       this._bindHostTransport(t);
       this.transport = t;
       this.transportKind = 'webrtc';
+      this.webrtcMode = 'manual';
       this.role = 'host';
       this.phase = 'hosting';
       this.hostId = t.hostId;
       this.selfId = t.hostId;
+      this.selfHoodie = null;
       this.inviteCode = '';
       this.answerCode = '';
       this.world = null;
@@ -207,7 +263,7 @@ export class MultiplayerController {
   }
 
   async createInvite() {
-    if (this.role !== 'host' || this.transportKind !== 'webrtc' || this.busy) return;
+    if (this.role !== 'host' || this.transportKind !== 'webrtc' || this.webrtcMode !== 'manual' || this.busy) return;
     this.busy = true; this.error = '';
     this._emit();
     try {
@@ -225,7 +281,7 @@ export class MultiplayerController {
   }
 
   async acceptAnswer(code) {
-    if (this.role !== 'host' || this.transportKind !== 'webrtc' || this.busy) return false;
+    if (this.role !== 'host' || this.transportKind !== 'webrtc' || this.webrtcMode !== 'manual' || this.busy) return false;
     const text = String(code || '').trim();
     if (!text) { this.error = 'Вставь код-ответ от друга.'; this._emit(); return false; }
     this.busy = true; this.error = '';
@@ -281,7 +337,57 @@ export class MultiplayerController {
     }
   }
 
-  joinWebrtc() {
+  /** One-code WebRTC guest: enter the host's room code and connect. */
+  async joinWebrtc(code) {
+    if (this.role !== 'offline' || this.busy) return false;
+    this.error = '';
+    if (typeof RTCPeerConnection === 'undefined') {
+      this.error = 'WebRTC не поддерживается этим браузером. Используй способ «В двух вкладках этого браузера».';
+      this._emit();
+      return false;
+    }
+    const text = String(code || '').trim();
+    if (!text) {
+      this.error = 'Введи код комнаты от хоста.';
+      this._emit();
+      return false;
+    }
+    this.busy = true;
+    const t = new AutoWebRtcGuestTransport();
+    this._bindGuestTransport(t);
+    this.transport = t;
+    this.transportKind = 'webrtc';
+    this.webrtcMode = 'auto';
+    this.role = 'guest';
+    this.phase = 'connecting';
+    this.hostId = null;
+    this.selfId = null;
+    this.selfHoodie = null;
+    this.world = null;
+    this.inviteCode = '';
+    this.answerCode = '';
+    this.roomCode = normalizeRoomCode(text);
+    this.handlers.onRoleChange?.('guest', 'offline');
+    this._emit();
+    try {
+      await t.connect(text);
+      if (this.role !== 'guest' || this.transport !== t) return false;
+      this.busy = false;
+      this._emit();
+      return true;
+    } catch (err) {
+      if (this.role !== 'guest' || this.transport !== t) return false;
+      this.busy = false;
+      const message = err?.message || 'Не удалось подключиться к комнате.';
+      this._resetOffline();
+      this.error = message;
+      this._emit();
+      return false;
+    }
+  }
+
+  /** Legacy manual guest flow: paste invite code -> get answer code. */
+  joinWebrtcManual() {
     if (this.role !== 'offline' || this.busy) return;
     this.error = '';
     if (typeof RTCPeerConnection === 'undefined') {
@@ -293,10 +399,12 @@ export class MultiplayerController {
     this._bindGuestTransport(t);
     this.transport = t;
     this.transportKind = 'webrtc';
+    this.webrtcMode = 'manual';
     this.role = 'guest';
     this.phase = 'guest-input';
     this.hostId = null;
     this.selfId = null;
+    this.selfHoodie = null;
     this.world = null;
     this.inviteCode = '';
     this.answerCode = '';
@@ -305,7 +413,7 @@ export class MultiplayerController {
   }
 
   async createAnswer(inviteCode) {
-    if (this.role !== 'guest' || this.transportKind !== 'webrtc' || this.busy) return false;
+    if (this.role !== 'guest' || this.transportKind !== 'webrtc' || this.webrtcMode !== 'manual' || this.busy) return false;
     const text = String(inviteCode || '').trim();
     if (!text) { this.error = 'Вставь код-приглашение от хоста.'; this._emit(); return false; }
     this.busy = true; this.error = ''; this.answerCode = '';
@@ -386,10 +494,22 @@ export class MultiplayerController {
     return n;
   }
 
+  _nextGuestNumber() {
+    const used = new Set();
+    for (const p of this.peers.values()) {
+      if (p.joined && p.guestNumber) used.add(p.guestNumber);
+    }
+    for (let n = 1; n <= MAX_PLAYERS - 1; n++) {
+      if (!used.has(n)) return n;
+    }
+    return MAX_PLAYERS - 1;
+  }
+
   _onHostPeerOpen(peerId) {
     if (this.role !== 'host') return;
     if (!this.peers.has(peerId)) this.peers.set(peerId, { id: peerId, name: '', joined: false, state: null });
-    this.inviteCode = '';
+    // In auto mode the room code stays valid for the next guests.
+    if (this.webrtcMode === 'manual') this.inviteCode = '';
     this._emit();
   }
 
@@ -428,15 +548,21 @@ export class MultiplayerController {
       }
       peer.name = sanitizeName(msg.name);
       peer.joined = true;
+      peer.guestNumber = this._nextGuestNumber();
+      peer.hoodie = getGuestHoodieKey(peer.guestNumber);
       peer.state = peer.state || null;
       const world = this._buildHostWorld();
       this.transport?.sendTo?.(peerId, {
         t: 'WELCOME', v: NET_PROTOCOL_VERSION,
         hostId: this.hostId, selfId: peerId,
-        players: world.players.map((p) => ({ id: p.id, name: p.name, role: p.role })),
+        players: world.players.map((p) => ({
+          id: p.id, name: p.name, role: p.role,
+          hoodie: p.hoodie || null, guestNumber: p.guestNumber || 0,
+        })),
         world,
       });
-      this.handlers.onNotice?.(`${peer.name} подключился к игре!`, 'good');
+      const hoodieLabel = HOODIES[peer.hoodie]?.label || 'цветная';
+      this.handlers.onNotice?.(`${peer.name} подключился к игре (гость ${peer.guestNumber}, ${hoodieLabel} кофта)!`, 'good');
       this._hostBroadcastNow();
       this._emit();
       return;
@@ -488,6 +614,8 @@ export class MultiplayerController {
       id: this.hostId,
       name: sanitizeName(p.name),
       role: 'host',
+      hoodie: null,
+      guestNumber: 0,
       paused: p.paused ? 1 : 0,
       x: round2(clampNum(p.x, 0, -500, 500)),
       y: round2(clampNum(p.y, 0, -30, 90)),
@@ -505,6 +633,8 @@ export class MultiplayerController {
       id: peer.id,
       name: peer.name || 'Игрок',
       role: 'guest',
+      hoodie: peer.hoodie || null,
+      guestNumber: peer.guestNumber || 0,
       paused: s.paused ? 1 : 0,
       x: round2(clampNum(s.x, 0, -500, 500)),
       y: round2(clampNum(s.y, 0, -30, 90)),
@@ -614,9 +744,18 @@ export class MultiplayerController {
     };
     this.worldSeq += 1;
     this.world = { seq: this.worldSeq, players, field: fieldSnap };
+    const me = players.find((p) => p.id === this.selfId);
+    this._setSelfHoodie(me?.hoodie || null);
     // Apply the guest snapshot immediately on receipt so the shared Field and
     // remote avatars stay live even when this tab's animation frames stall.
     try { this.handlers.onWorldUpdate?.(this.world); } catch { /* UI/scene must not break net */ }
+  }
+
+  _setSelfHoodie(key) {
+    const next = key && HOODIES[key] ? key : null;
+    if (this.selfHoodie === next) return;
+    this.selfHoodie = next;
+    try { this.handlers.onSelfHoodieChange?.(next); } catch { /* UI/scene must not break net */ }
   }
 
   _onGuestRejected(msg) {
@@ -635,7 +774,7 @@ export class MultiplayerController {
     this._resetOffline();
     if (wasConnected) {
       this.handlers.onNotice?.('Хост закрыл комнату — ты снова в одиночной игре.', 'info');
-    } else if (wasWaiting) {
+    } else if (wasWaiting && !this.error) {
       this.error = 'Хост закрыл комнату или соединение не установилось.';
     }
     this.handlers.onHostLeft?.({ wasConnected });
@@ -645,16 +784,20 @@ export class MultiplayerController {
   _resetOffline() {
     const prev = this.role;
     const t = this.transport;
+    const hadHoodie = this.selfHoodie;
     // Detach first: closing a transport fires onclose/onPeerClose callbacks
     // synchronously or asynchronously, and they must not re-enter while offline.
     this.role = 'offline';
     this.phase = 'offline';
     this.transport = null;
     this.transportKind = null;
+    this.webrtcMode = null;
     this.selfId = null;
     this.hostId = null;
+    this.selfHoodie = null;
     this.inviteCode = '';
     this.answerCode = '';
+    this.roomCode = '';
     this.busy = false;
     this.peers.clear();
     this.world = null;
@@ -666,6 +809,9 @@ export class MultiplayerController {
         t.onOpen = null; t.onClose = null;
         t.close?.();
       } catch { /* ignore */ }
+    }
+    if (hadHoodie) {
+      try { this.handlers.onSelfHoodieChange?.(null); } catch { /* ignore */ }
     }
     if (prev !== 'offline') this.handlers.onRoleChange?.('offline', prev);
   }
@@ -761,13 +907,24 @@ export class MultiplayerController {
     const players = [];
     if (this.role === 'host') {
       const prof = this.getProfile?.() || {};
-      players.push({ id: this.hostId, name: sanitizeName(prof.name), role: 'host', self: true, joined: true });
+      players.push({
+        id: this.hostId, name: sanitizeName(prof.name), role: 'host',
+        hoodie: null, guestNumber: 0, self: true, joined: true,
+      });
       for (const p of this.peers.values()) {
-        players.push({ id: p.id, name: p.name || 'Подключается…', role: 'guest', self: false, joined: p.joined });
+        players.push({
+          id: p.id, name: p.name || 'Подключается…', role: 'guest',
+          hoodie: p.hoodie || null, guestNumber: p.guestNumber || 0,
+          self: false, joined: p.joined,
+        });
       }
     } else if (this.role === 'guest' && this.world) {
       for (const p of this.world.players) {
-        players.push({ id: p.id, name: p.name, role: p.role, self: p.id === this.selfId, joined: true });
+        players.push({
+          id: p.id, name: p.name, role: p.role,
+          hoodie: p.hoodie || null, guestNumber: p.guestNumber || 0,
+          self: p.id === this.selfId, joined: true,
+        });
       }
     }
     let phase = this.phase;
@@ -775,13 +932,16 @@ export class MultiplayerController {
     return {
       role: this.role,
       transportKind: this.transportKind,
+      webrtcMode: this.webrtcMode,
       phase,
       busy: this.busy,
       error: this.error || '',
       inviteCode: this.inviteCode,
       answerCode: this.answerCode,
+      roomCode: this.roomCode,
       selfId: this.selfId,
       hostId: this.hostId,
+      selfHoodie: this.selfHoodie,
       players,
       totalPlayers: players.length,
     };

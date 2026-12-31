@@ -1,9 +1,9 @@
 // Pause menu (tabs: main/settings/net/edits/help), settings persistence, edits
 // index with previews + locked tiles, video modal, the "caught" cutscene and
-// the serverless multiplayer panel.
+// the multiplayer panel (one-code WebRTC, BroadcastChannel tabs, manual fallback).
 import { RARITIES, SETTINGS_KEY } from '../core/constants.js';
 import { loadJSON, saveJSON } from '../core/storage.js';
-import { formatMoney } from '../core/rules.js';
+import { formatMoney, HOODIES } from '../core/rules.js';
 import { loadPlayerName, savePlayerName, sanitizeName } from '../net/Multiplayer.js';
 
 const DEFAULTS = {
@@ -20,8 +20,8 @@ const DEFAULTS = {
 const $ = (id) => document.getElementById(id);
 
 const NET_OFFLINE = {
-  role: 'offline', transportKind: null, phase: 'offline', busy: false, error: '',
-  inviteCode: '', answerCode: '', players: [], totalPlayers: 0,
+  role: 'offline', transportKind: null, webrtcMode: null, phase: 'offline', busy: false, error: '',
+  inviteCode: '', answerCode: '', selfHoodie: null, players: [], totalPlayers: 0,
 };
 
 function h(tag, attrs = {}, ...children) {
@@ -65,7 +65,7 @@ export class Menus {
     this._videoEnded = false;
     this._tab = 'main';
     this._netState = { ...NET_OFFLINE };
-    this._netDraft = { answer: '', invite: '' };
+    this._netDraft = { answer: '', invite: '', room: '' };
     this._netCopyTimer = null;
 
     this.el = {
@@ -329,9 +329,18 @@ export class Menus {
       });
       root.addEventListener('input', (ev) => {
         const t = ev.target;
+        if (t instanceof HTMLInputElement && t.id === 'net-room-input') { this._netDraft.room = t.value; return; }
         if (!(t instanceof HTMLTextAreaElement)) return;
         if (t.id === 'net-answer-input') this._netDraft.answer = t.value;
         else if (t.id === 'net-invite-input') this._netDraft.invite = t.value;
+      });
+      root.addEventListener('keydown', (ev) => {
+        if (ev.key !== 'Enter') return;
+        const t = ev.target;
+        if (!(t instanceof HTMLInputElement) || t.id !== 'net-room-input') return;
+        ev.preventDefault();
+        const btn = root.querySelector('[data-net="joinWebrtc"]');
+        if (btn && !btn.disabled) void this._onNetClick(btn);
       });
       root.addEventListener('focusin', (ev) => {
         if (ev.target instanceof HTMLTextAreaElement && ev.target.readOnly) ev.target.select();
@@ -386,13 +395,28 @@ export class Menus {
     if (!cb) return;
     if (action === 'copy') {
       const target = $(btn.dataset.copyTarget || '');
-      const text = target instanceof HTMLTextAreaElement ? target.value : '';
+      const text = target
+        ? String((target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) ? target.value : target.textContent || '')
+        : '';
       const ok = await this._copyNetText(text);
       this.callbacks.onNetworkToast?.(
         ok ? 'Код скопирован в буфер обмена.' : 'Не удалось скопировать автоматически — текст выделен, нажми Ctrl+C.',
         ok ? 'good' : 'info',
       );
       if (!ok && target instanceof HTMLTextAreaElement) { target.focus(); target.select(); }
+      return;
+    }
+    if (action === 'joinWebrtc') {
+      const input = $('net-room-input');
+      const code = String(input?.value || this._netDraft.room || '').trim();
+      if (!code) {
+        this.callbacks.onNetworkToast?.('Введи код комнаты, который прислал хост.', 'bad');
+        input?.focus();
+        return;
+      }
+      const ok = await cb('joinWebrtc', code);
+      if (ok) this._netDraft.room = '';
+      this._renderNet();
       return;
     }
     if (action === 'acceptAnswer') {
@@ -437,7 +461,10 @@ export class Menus {
     if (prev) {
       if (next.inviteCode && next.inviteCode !== prev.inviteCode) {
         this._netDraft.answer = '';
-        void this._autoCopyCode(next.inviteCode, 'Код-приглашение скопирован. Отправь его другу.');
+        const msg = next.webrtcMode === 'auto'
+          ? 'Код комнаты скопирован. Отправь его другу.'
+          : 'Код-приглашение скопирован. Отправь его другу.';
+        void this._autoCopyCode(next.inviteCode, msg);
       }
       if (next.answerCode && next.answerCode !== prev.answerCode) {
         this._netDraft.invite = '';
@@ -470,29 +497,64 @@ export class Menus {
     else root.append(this._renderNetGuest(ui));
   }
 
+  _renderNetLook(ui) {
+    const self = (ui.players || []).find((p) => p.self);
+    if (!self) return null;
+    if (self.role === 'host') {
+      return h('div', { class: 'net-look' },
+        h('span', { class: 'net-look__swatch is-host' }, '♛'),
+        h('span', { class: 'net-look__text' }, 'Ты хост — белая рубашка, без кофты'),
+      );
+    }
+    const hoodie = self.hoodie ? HOODIES[self.hoodie] : null;
+    const swatch = h('span', { class: 'net-look__swatch' });
+    swatch.style.background = hoodie ? hoodie.hex : '#8d97a7';
+    const num = self.guestNumber ? `гость ${self.guestNumber}` : 'гость';
+    return h('div', { class: 'net-look' },
+      swatch,
+      h('span', { class: 'net-look__text' }, hoodie ? `Твоя кофта: ${hoodie.label} · ${num}` : `Твой цвет: ${num}`),
+    );
+  }
+
   _renderNetOffline(ui) {
     const busy = Boolean(ui.busy);
+    const roomInput = h('input', {
+      id: 'net-room-input', class: 'net-room-input', type: 'text', maxlength: 12,
+      placeholder: 'ABCD-EFGH', autocomplete: 'off', spellcheck: 'false',
+      value: this._netDraft.room, 'aria-label': 'Код комнаты',
+    });
+    const cardCode = h('div', { class: 'net-card net-card--main' },
+      h('div', { class: 'net-card__tag net-card__tag--easy' }, 'Рекомендуется · WebRTC напрямую'),
+      h('h3', {}, 'По одному коду — другой браузер, телефон или город'),
+      h('p', {}, 'Хост создаёт комнату и получает короткий код. Гость вводит этот код и сразу подключается — ответные коды не нужны. Подходит для разных браузеров, устройств в одной Wi-Fi и разных сетей через интернет.'),
+      h('div', { class: 'net-join-row' },
+        roomInput,
+        h('button', { class: 'btn btn--primary', type: 'button', 'data-net': 'joinWebrtc', disabled: busy }, busy ? 'Подключаемся…' : 'Подключиться'),
+      ),
+      h('div', { class: 'net-row' },
+        h('button', { class: 'btn btn--small btn--primary', type: 'button', 'data-net': 'hostWebrtc', disabled: busy }, busy ? 'Создаём комнату…' : 'Создать комнату (я хост)'),
+      ),
+      h('div', { class: 'net-hint' }, 'Хост — белая рубашка без кофты. Гости получают кофты по очереди: 1-й — красную, 2-й — зелёную, 3-й — синюю и так далее — 16 цветов, как в Minecraft.'),
+    );
     const cardTabs = h('div', { class: 'net-card' },
-      h('div', { class: 'net-card__tag net-card__tag--easy' }, 'Проще всего · без кодов'),
+      h('div', { class: 'net-card__tag' }, 'Без интернета и кодов'),
       h('h3', {}, 'В двух вкладках этого браузера'),
       h('p', {}, 'Открой игру ещё в одной вкладке или окне этого же браузера. Комната найдётся сама, коды не нужны.'),
       h('div', { class: 'net-card__actions' },
-        h('button', { class: 'btn btn--primary', type: 'button', 'data-net': 'hostBroadcast', disabled: busy }, 'Создать игру'),
+        h('button', { class: 'btn', type: 'button', 'data-net': 'hostBroadcast', disabled: busy }, 'Создать игру'),
         h('button', { class: 'btn', type: 'button', 'data-net': 'joinBroadcast', disabled: busy }, 'Найти игру'),
       ),
       h('div', { class: 'net-hint' }, busy ? 'Ищем или создаём комнату…' : 'Работает только внутри одного браузера на этом компьютере.'),
     );
-    const cardCode = h('div', { class: 'net-card' },
-      h('div', { class: 'net-card__tag' }, 'WebRTC напрямую · без сторонних серверов'),
-      h('h3', {}, 'По коду — другой браузер, устройство или город'),
-      h('p', {}, 'Браузеры соединяются напрямую (P2P), а коды приглашения вы копируете друг другу сами. Подходит для разных браузеров на одном компьютере, устройств в одной Wi-Fi / локальной сети и для разных сетей через интернет.'),
+    const manual = h('details', { class: 'net-manual' },
+      h('summary', {}, 'Ручной режим по двум кодам (запасной)'),
+      h('div', { class: 'net-hint' }, 'Если автоматическое подключение по коду не сработало (например, публичные серверы сигнализации заблокированы), хост и гость могут обменяться двумя кодами вручную: приглашение → ответ.'),
       h('div', { class: 'net-card__actions' },
-        h('button', { class: 'btn btn--primary', type: 'button', 'data-net': 'hostWebrtc', disabled: busy }, 'Создать комнату по коду'),
-        h('button', { class: 'btn', type: 'button', 'data-net': 'joinWebrtc', disabled: busy }, 'Присоединиться по коду'),
+        h('button', { class: 'btn btn--small', type: 'button', 'data-net': 'hostWebrtcManual', disabled: busy }, 'Создать комнату вручную'),
+        h('button', { class: 'btn btn--small', type: 'button', 'data-net': 'joinWebrtcManual', disabled: busy }, 'Присоединиться вручную'),
       ),
-      h('div', { class: 'net-hint' }, 'Для разных сетей используются публичные STUN-серверы (только чтобы узнать внешний адрес; трафик игры идёт напрямую). Если провайдер/фаервол блокирует P2P (строгий NAT, гостевой Wi-Fi), используй способ с двумя вкладками или одну Wi-Fi-сеть.'),
     );
-    return h('div', { class: 'net-methods' }, cardTabs, cardCode);
+    return h('div', { class: 'net-methods' }, cardCode, h('div', { class: 'net-side' }, cardTabs, manual));
   }
 
   _renderNetPlayers(ui) {
@@ -504,10 +566,19 @@ export class Menus {
     for (const p of ui.players) {
       const isSelf = Boolean(p.self);
       const pending = p.joined === false;
+      const hoodie = p.role === 'guest' && p.hoodie ? HOODIES[p.hoodie] : null;
+      const swatch = h('span', { class: 'net-player__swatch', title: hoodie ? hoodie.label : '' });
+      if (hoodie) swatch.style.background = hoodie.hex;
+      else swatch.classList.add('is-empty');
+      let roleText;
+      if (p.role === 'host') roleText = 'хост · без кофты';
+      else if (pending) roleText = 'гость · подключается…';
+      else roleText = `гость ${p.guestNumber || ''}${hoodie ? ` · ${hoodie.label} кофта` : ''}`;
       list.append(h('div', { class: `net-player${isSelf ? ' is-self' : ''}${pending ? ' is-pending' : ''}` },
         h('span', { class: 'net-player__icon' }, p.role === 'host' ? '♛' : '👤'),
+        swatch,
         h('span', { class: 'net-player__name' }, p.name || 'Игрок'),
-        h('span', { class: 'net-player__role' }, `${p.role === 'host' ? 'хост' : 'гость'}${isSelf ? ' · ты' : ''}${pending ? ' · подключается…' : ''}`),
+        h('span', { class: 'net-player__role' }, `${roleText}${isSelf ? ' · ты' : ''}`),
       ));
     }
     return list;
@@ -516,15 +587,39 @@ export class Menus {
   _renderNetHost(ui) {
     const busy = Boolean(ui.busy);
     const connected = ui.players.filter((p) => p.joined !== false).length;
+    const auto = ui.webrtcMode === 'auto';
     const wrap = h('div', { class: 'net-room' });
+    const modeLine = ui.transportKind === 'broadcast'
+      ? 'Способ: вкладки этого браузера'
+      : auto ? 'WebRTC напрямую · один код комнаты · без своих серверов' : 'WebRTC по коду · обмен двумя кодами';
     wrap.append(h('div', { class: 'net-status' },
       h('span', { class: 'net-status__dot is-live' }),
       h('div', { class: 'net-status__text' },
         h('b', {}, connected > 1 ? `Комната открыта · игроков: ${connected}` : 'Комната открыта · ждём игроков'),
-        h('small', {}, `${ui.transportKind === 'broadcast' ? 'Способ: вкладки этого браузера' : 'Способ: WebRTC по коду (без серверов)'} · ты хост`),
+        h('small', {}, `${modeLine} · ты хост`),
       ),
     ));
-    if (ui.transportKind === 'webrtc') {
+    const look = this._renderNetLook(ui);
+    if (look) wrap.append(look);
+    if (ui.transportKind === 'webrtc' && auto) {
+      const block = h('div', { class: 'net-code-block' });
+      if (ui.inviteCode) {
+        block.append(
+          h('div', { class: 'net-label' }, 'Код комнаты для друзей'),
+          h('div', { id: 'net-room-code-out', class: 'net-room-code' }, ui.inviteCode),
+          h('div', { class: 'net-row' },
+            h('button', { class: 'btn btn--small btn--primary', type: 'button', 'data-net': 'copy', 'data-copy-target': 'net-room-code-out' }, 'Скопировать код'),
+          ),
+          h('div', { class: 'net-hint' }, 'Отправь этот код другу. Он откроет игру → «Сеть» → введёт код → «Подключиться» и сразу окажется в комнате. Один код работает для всех гостей (до 8 игроков).'),
+          h('div', { class: 'net-hint' }, 'Первые секунды после ввода кода идёт обмен данными через публичный MQTT-брокер (только служебные данные соединения), затем игра идёт напрямую P2P через WebRTC.'),
+        );
+      } else {
+        block.append(
+          h('div', { class: 'net-hint' }, busy ? 'Создаём комнату и готовим код…' : 'Код комнаты появится через пару секунд…'),
+        );
+      }
+      wrap.append(h('div', { class: 'net-card net-card--flat' }, h('h3', {}, 'Подключение по коду'), block));
+    } else if (ui.transportKind === 'webrtc') {
       const inv = h('div', { class: 'net-code-block' });
       if (ui.inviteCode) {
         inv.append(
@@ -534,7 +629,7 @@ export class Menus {
             h('button', { class: 'btn btn--small btn--primary', type: 'button', 'data-net': 'copy', 'data-copy-target': 'net-invite-out' }, 'Скопировать код'),
             h('button', { class: 'btn btn--small', type: 'button', 'data-net': 'createInvite', disabled: busy }, busy ? 'Создаём код…' : 'Создать новый код'),
           ),
-          h('div', { class: 'net-hint' }, 'Отправь этот код другу. Он вставит его у себя в «Присоединиться по коду», нажмёт «Создать код-ответ» и пришлёт тебе ответный код.'),
+          h('div', { class: 'net-hint' }, 'Отправь этот код другу. Он откроет «Сеть» → «Ручной режим по двум кодам» → «Присоединиться вручную», вставит код, нажмёт «Создать код-ответ» и пришлёт тебе ответный код.'),
         );
       } else {
         inv.append(
@@ -577,7 +672,7 @@ export class Menus {
     const wrap = h('div', { class: 'net-room' });
     if (ui.phase === 'guest-input') {
       wrap.append(h('div', { class: 'net-card net-card--flat' },
-        h('h3', {}, 'Присоединиться по коду'),
+        h('h3', {}, 'Присоединиться вручную'),
         h('div', { class: 'net-hint' }, 'Шаг 1. Вставь код-приглашение, который прислал хост. Шаг 2. Скопируй появившийся код-ответ и отправь его хосту.'),
         h('label', { class: 'net-label', for: 'net-invite-input' }, 'Код-приглашение от хоста'),
         h('textarea', { id: 'net-invite-input', class: 'net-code', rows: 3, placeholder: 'Вставь сюда код-приглашение…', value: this._netDraft.invite }),
@@ -608,13 +703,18 @@ export class Menus {
       return wrap;
     }
     if (ui.phase === 'connecting') {
+      const codeLine = ui.webrtcMode === 'auto' && ui.roomCode
+        ? `Код комнаты: ${ui.roomCode} · ищем хоста и соединяемся…`
+        : `Способ: ${transport}`;
       wrap.append(h('div', { class: 'net-status' },
         h('span', { class: 'net-status__dot is-wait' }),
         h('div', { class: 'net-status__text' },
           h('b', {}, 'Подключаемся к комнате…'),
-          h('small', {}, `Способ: ${transport}`),
+          h('small', {}, codeLine),
         ),
       ));
+      wrap.append(h('div', { class: 'net-hint net-hint--box' },
+        'Обычно подключение занимает 2–5 секунд. Если дольше 30 секунд — проверь код комнаты, что хост в игре и что интернет работает.'));
       wrap.append(h('div', { class: 'net-row' },
         h('button', { class: 'btn btn--small btn--ghost-danger', type: 'button', 'data-net': 'leave' }, 'Отменить'),
       ));
@@ -628,6 +728,8 @@ export class Menus {
         h('small', {}, `${ui.transportKind === 'broadcast' ? 'Способ: вкладки этого браузера' : 'Способ: WebRTC по коду'} · хост: ${host?.name || '—'}`),
       ),
     ));
+    const look = this._renderNetLook(ui);
+    if (look) wrap.append(look);
     wrap.append(
       h('div', { class: 'net-section' },
         h('div', { class: 'net-label' }, `Игроки в комнате (${ui.players.length})`),

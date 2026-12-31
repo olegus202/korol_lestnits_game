@@ -3,26 +3,26 @@
 export const SAVE_KEY = 'korol-lestnits-save-v1';
 export const SETTINGS_KEY = 'korol-lestnits-settings-v1';
 
-// Strength requirements go from 0 (common boxes) to 35 (royal boxes).
-// A strength upgrade level gives +STRENGTH_PER_LEVEL (7) strength; strength
-// upgrades have no level cap, and floor 6 needs 67 strength (level 10).
-export const STRENGTH_PER_LEVEL = 7;
+// Strength requirements go from 0 (common boxes) to 5 (royal boxes).
+// A strength upgrade level gives +1 strength (strength value = upgrade
+// level); strength upgrades have no level cap, and floor 6 needs 10 strength.
+export const STRENGTH_PER_LEVEL = 1;
 
 // maxBoxes — how many boxes of this rarity can be on the Field at once (one
 // zone per rarity). respawnSeconds — delay before a new box appears after the
 // previous one expires. Low rarities have more boxes and come back faster;
 // rare tiers are limited to a single box and take longer to respawn.
 export const RARITIES = [
-  { key: 'common',    name: 'Обычная',           color: '#b4bfce', hex: 0xb4bfce, price: 10,  minutes: 5,  reqStr: 0,  short: 'Обыч.',    maxBoxes: 5, respawnSeconds: 10 },
-  { key: 'uncommon',  name: 'Необычная',         color: '#4ee18b', hex: 0x4ee18b, price: 16,  minutes: 6,  reqStr: 4,  short: 'Необыч.',  maxBoxes: 4, respawnSeconds: 13 },
-  { key: 'rare',      name: 'Редкая',            color: '#45b6ff', hex: 0x45b6ff, price: 28,  minutes: 7,  reqStr: 8,  short: 'Редкая',   maxBoxes: 3, respawnSeconds: 17 },
-  { key: 'superrare', name: 'Сверхредкая',       color: '#8f7dff', hex: 0x8f7dff, price: 45,  minutes: 8,  reqStr: 12, short: 'Сверхред.', maxBoxes: 2, respawnSeconds: 22 },
-  { key: 'epic',      name: 'Эпическая',         color: '#cc7bff', hex: 0xcc7bff, price: 70,  minutes: 9,  reqStr: 16, short: 'Эпич.',    maxBoxes: 1, respawnSeconds: 28 },
-  { key: 'mythic',    name: 'Мифическая',        color: '#ff6b86', hex: 0xff6b86, price: 110, minutes: 10, reqStr: 19, short: 'Мифич.',   maxBoxes: 1, respawnSeconds: 34 },
-  { key: 'legendary', name: 'Легендарная',       color: '#ffa040', hex: 0xffa040, price: 175, minutes: 11, reqStr: 23, short: 'Легенд.',  maxBoxes: 1, respawnSeconds: 42 },
-  { key: 'ultra',     name: 'Ультра-легендарная', color: '#ffe04d', hex: 0xffe04d, price: 280, minutes: 12, reqStr: 27, short: 'Ультра',   maxBoxes: 1, respawnSeconds: 50 },
-  { key: 'divine',    name: 'Божественная',      color: '#7df4ff', hex: 0x7df4ff, price: 440, minutes: 13, reqStr: 31, short: 'Божеств.', maxBoxes: 1, respawnSeconds: 60 },
-  { key: 'royal',     name: 'Королевская',       color: '#ffd24a', hex: 0xffd24a, price: 700, minutes: 15, reqStr: 35, short: 'Королев.', maxBoxes: 1, respawnSeconds: 72 },
+  { key: 'common',    name: 'Обычная',           color: '#b4bfce', hex: 0xb4bfce, price: 10,  minutes: 5,  reqStr: 0, short: 'Обыч.',    maxBoxes: 5, respawnSeconds: 10 },
+  { key: 'uncommon',  name: 'Необычная',         color: '#4ee18b', hex: 0x4ee18b, price: 16,  minutes: 6,  reqStr: 1, short: 'Необыч.',  maxBoxes: 4, respawnSeconds: 13 },
+  { key: 'rare',      name: 'Редкая',            color: '#45b6ff', hex: 0x45b6ff, price: 28,  minutes: 7,  reqStr: 2, short: 'Редкая',   maxBoxes: 3, respawnSeconds: 17 },
+  { key: 'superrare', name: 'Сверхредкая',       color: '#8f7dff', hex: 0x8f7dff, price: 45,  minutes: 8,  reqStr: 2, short: 'Сверхред.', maxBoxes: 2, respawnSeconds: 22 },
+  { key: 'epic',      name: 'Эпическая',         color: '#cc7bff', hex: 0xcc7bff, price: 70,  minutes: 9,  reqStr: 3, short: 'Эпич.',    maxBoxes: 1, respawnSeconds: 28 },
+  { key: 'mythic',    name: 'Мифическая',        color: '#ff6b86', hex: 0xff6b86, price: 110, minutes: 10, reqStr: 3, short: 'Мифич.',   maxBoxes: 1, respawnSeconds: 34 },
+  { key: 'legendary', name: 'Легендарная',       color: '#ffa040', hex: 0xffa040, price: 175, minutes: 11, reqStr: 4, short: 'Легенд.',  maxBoxes: 1, respawnSeconds: 42 },
+  { key: 'ultra',     name: 'Ультра-легендарная', color: '#ffe04d', hex: 0xffe04d, price: 280, minutes: 12, reqStr: 4, short: 'Ультра',   maxBoxes: 1, respawnSeconds: 50 },
+  { key: 'divine',    name: 'Божественная',      color: '#7df4ff', hex: 0x7df4ff, price: 440, minutes: 13, reqStr: 5, short: 'Божеств.', maxBoxes: 1, respawnSeconds: 60 },
+  { key: 'royal',     name: 'Королевская',       color: '#ffd24a', hex: 0xffd24a, price: 700, minutes: 15, reqStr: 5, short: 'Королев.', maxBoxes: 1, respawnSeconds: 72 },
 ];
 
 export const FIELD = {
@@ -78,7 +78,7 @@ export const UPGRADE_DEFS = {
   strength: {
     key: 'strength', name: 'Сила', icon: '💪', accent: '#ff8a4c',
     max: Infinity, // no level cap: can be upgraded indefinitely
-    perLevel: STRENGTH_PER_LEVEL, // +7 strength per level; floor 6 needs 67
+    perLevel: STRENGTH_PER_LEVEL, // +1 strength per level; floor 6 needs 10
     costs: [25, 45, 70, 100, 140, 185, 240, 305, 380, 470],
     costGrowth: 1.35, // price multiplier per level after the listed costs
   },
@@ -97,14 +97,14 @@ export const UPGRADE_DEFS = {
 };
 export const UPGRADE_KEYS = ['speed', 'strength', 'luck'];
 
-// Floor strength gates go from 0 (floor 1) to 67 (floor 6).
+// Floor strength gates go from 0 (floor 1) to 10 (floor 6).
 export const FLOORS = [
   { floor: 1, name: 'Базовый',      y: 3.4,  reqStr: 0,  mult: 1.0,  accent: '#56d88e', desc: 'Обычные ступеньки и коридор. Первая дверь продажи.' },
-  { floor: 2, name: 'Бетонный',     y: 6.8,  reqStr: 13, mult: 1.65, accent: '#5db8ff', desc: 'Сломанный лестничный пролёт: перепрыгни провал.' },
-  { floor: 3, name: 'Паркурный',    y: 10.2, reqStr: 27, mult: 2.5,  accent: '#ffb648', desc: 'Две ямы в полу коридора. Прыгай!' },
-  { floor: 4, name: 'Опасный',      y: 13.6, reqStr: 40, mult: 3.75, accent: '#ff6c7a', desc: 'Тяжёлые мешки-молоты качаются поперёк коридора.' },
-  { floor: 5, name: 'Королевский',  y: 17.0, reqStr: 54, mult: 5.5,  accent: '#ffd44d', desc: 'Сломанные ступени и движущиеся платформы над пропастью.' },
-  { floor: 6, name: 'Кабинет биологии', y: 20.4, reqStr: 67, mult: 8.0, accent: '#7ef0a2', desc: 'Большой лабиринт кабинета биологии: учительница замечает и догоняет, если видит, и задаёт вопросы за 7 класс.' },
+  { floor: 2, name: 'Бетонный',     y: 6.8,  reqStr: 2,  mult: 1.65, accent: '#5db8ff', desc: 'Сломанный лестничный пролёт: перепрыгни провал.' },
+  { floor: 3, name: 'Паркурный',    y: 10.2, reqStr: 4,  mult: 2.5,  accent: '#ffb648', desc: 'Две ямы в полу коридора. Прыгай!' },
+  { floor: 4, name: 'Опасный',      y: 13.6, reqStr: 6,  mult: 3.75, accent: '#ff6c7a', desc: 'Тяжёлые мешки-молоты качаются поперёк коридора.' },
+  { floor: 5, name: 'Королевский',  y: 17.0, reqStr: 8,  mult: 5.5,  accent: '#ffd44d', desc: 'Сломанные ступени и движущиеся платформы над пропастью.' },
+  { floor: 6, name: 'Кабинет биологии', y: 20.4, reqStr: 10, mult: 8.0, accent: '#7ef0a2', desc: 'Большой лабиринт кабинета биологии: учительница замечает и догоняет, если видит, и задаёт вопросы за 7 класс.' },
 ];
 
 // 6th floor: biology classroom maze & teacher quiz.

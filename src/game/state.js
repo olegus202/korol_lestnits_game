@@ -6,12 +6,13 @@ import { BIOLOGY_QUESTIONS } from '../core/biologyQuestions.js';
 import { loadJSON, saveJSON, removeKey } from '../core/storage.js';
 import { RNG, createSeed } from '../core/rng.js';
 
-// v4: strength upgrade scale changed (box/floor requirements 0..35 / 0..67,
-// strength value = upgrade level * 7). Older saves get their strength levels
-// refunded/reset once on load so pre-update maxed strength does not open every
-// gate on the new scale.
+// v4: strength upgrade scale changed (old 1..10 levels -> raw strength).
+// Older saves get their strength levels refunded/reset once on load so
+// pre-update maxed strength does not open every gate on the new scale.
 // v5: speed/strength lost their level caps (can be upgraded indefinitely);
 // luck is capped at 5 levels (excess legacy levels are refunded).
+// Strength now gives +1 per level (strength value = upgrade level; boxes need
+// 0..5, floor 6 needs 10), so existing v5 strength levels keep their unlocks.
 const SAVE_VERSION = 5;
 
 export class GameState {
@@ -87,7 +88,7 @@ export class GameState {
   /**
    * One-time migration from the old strength scale (levels 1..10, gates 1/3/5/7,
    * boxes 0..9): refund all coins spent on strength and reset strength to 0,
-   * so old maxed saves do not open all floors/boxes on the new 0..67 scale.
+   * so old maxed saves do not open all floors/boxes on the new scale.
    */
   _migrateStrengthScale() {
     const str = this.data.upgrades?.strength || 0;
@@ -97,7 +98,7 @@ export class GameState {
     for (let i = 0; i < Math.min(str, costs.length); i++) refund += costs[i];
     this.data.coins = (this.data.coins || 0) + refund;
     this.data.upgrades.strength = 0;
-    this.migrationNote = `Сила пересчитана под новую шкалу: уровни силы сброшены, ${refund} монет возвращено. Теперь сила растёт на +7 за уровень без ограничения (коробки — сила 0…35, этажи — до 67).`;
+    this.migrationNote = `Сила пересчитана под новую шкалу: уровни силы сброшены, ${refund} монет возвращено. Теперь сила растёт на +1 за уровень без ограничения (коробки — сила 0…5, этажи — до 10).`;
   }
 
   /** Luck is capped at 5 levels; refund any legacy levels above the cap. */

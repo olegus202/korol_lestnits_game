@@ -44,6 +44,34 @@ export const SHIRTS = {
   orange:   { label: 'оранжевая', hex: '#c26a34', three: 0xc26a34 },
   cream:    { label: 'светлая',   hex: '#d9d1bf', three: 0xd9d1bf },
 };
+// 16 Minecraft-style hoodie colours for multiplayer guests. The host stays
+// without a hoodie (white shirt), guest 1 gets red, guest 2 green, etc.
+export const HOODIES = {
+  red:        { label: 'красная',        hex: '#B02E26', three: 0xb02e26 },
+  green:      { label: 'зелёная',        hex: '#5E7C16', three: 0x5e7c16 },
+  blue:       { label: 'синяя',          hex: '#3C44AA', three: 0x3c44aa },
+  yellow:     { label: 'жёлтая',         hex: '#FED83D', three: 0xfed83d },
+  orange:     { label: 'оранжевая',      hex: '#F9801D', three: 0xf9801d },
+  purple:     { label: 'фиолетовая',     hex: '#8932B8', three: 0x8932b8 },
+  cyan:       { label: 'бирюзовая',      hex: '#169C9C', three: 0x169c9c },
+  lime:       { label: 'салатовая',      hex: '#80C71F', three: 0x80c71f },
+  pink:       { label: 'розовая',        hex: '#F38BAA', three: 0xf38baa },
+  magenta:    { label: 'пурпурная',      hex: '#C74EBD', three: 0xc74ebd },
+  light_blue: { label: 'голубая',        hex: '#3AB3DA', three: 0x3ab3da },
+  brown:      { label: 'коричневая',     hex: '#835432', three: 0x835432 },
+  gray:       { label: 'серая',          hex: '#474F52', three: 0x474f52 },
+  light_gray: { label: 'светло-серая',   hex: '#9D9D97', three: 0x9d9d97 },
+  white:      { label: 'белая',          hex: '#F9FFFE', three: 0xf9fffe },
+  black:      { label: 'чёрная',         hex: '#1D1D21', three: 0x1d1d21 },
+};
+export const GUEST_HOODIE_ORDER = [
+  'red', 'green', 'blue', 'yellow', 'orange', 'purple', 'cyan', 'lime',
+  'pink', 'magenta', 'light_blue', 'brown', 'gray', 'light_gray', 'white', 'black',
+];
+export function getGuestHoodieKey(guestNumber) {
+  const n = Math.max(1, Math.floor(Number(guestNumber) || 1));
+  return GUEST_HOODIE_ORDER[(n - 1) % GUEST_HOODIE_ORDER.length];
+}
 export const CUES = {
   glasses: 'очки',
   hat: 'головной убор',
@@ -99,8 +127,8 @@ export function getStrengthOverride() {
 
 /**
  * Strength value shown to the player and compared against box/floor
- * requirements: level * 7 (no level cap; floor 6 needs 67) on GitHub Pages;
- * fixed at 100 on local runs (not GitHub Pages).
+ * requirements: +1 per upgrade level (no level cap; floor 6 needs 10) on
+ * GitHub Pages; fixed at 100 on local runs (not GitHub Pages).
  */
 export function getStrength(state) {
   const override = getStrengthOverride();

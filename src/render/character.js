@@ -1,7 +1,7 @@
 // Player character (black boots, black trousers, white long-sleeve shirt with no
 // buttons, round glasses) and procedural workers for the Entrance Zone.
 import * as THREE from 'three';
-import { SKINS, HAIR_COLORS, SHIRTS } from '../core/rules.js';
+import { SKINS, HAIR_COLORS, SHIRTS, HOODIES } from '../core/rules.js';
 import { glowTexture } from './textures.js';
 
 function shadowTexture() {
@@ -139,6 +139,37 @@ export function createPlayerCharacter() {
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.14, 9), skinMat);
   neck.position.y = 1.52; torso.add(neck);
 
+  // --- hoodie layer (hidden on the host / outside multiplayer) ---
+  const hoodieGroup = new THREE.Group();
+  hoodieGroup.visible = false;
+  torso.add(hoodieGroup);
+  // hood bunched behind the neck
+  const hoodBack = new THREE.Mesh(new THREE.SphereGeometry(0.17, 14, 10), shirtShade);
+  hoodBack.scale.set(1.28, 0.72, 0.82);
+  hoodBack.position.set(0, 1.41, -0.145);
+  hoodieGroup.add(hoodBack);
+  // hood collar ring around the neck
+  const hoodCollar = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.058, 8, 18), shirtMat);
+  hoodCollar.rotation.x = Math.PI / 2;
+  hoodCollar.scale.set(1.12, 1.0, 0.92);
+  hoodCollar.position.set(0, 1.46, -0.01);
+  hoodieGroup.add(hoodCollar);
+  // kangaroo pocket on the front
+  const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.15, 0.045), shirtShade);
+  pocket.position.set(0, 1.01, 0.137);
+  hoodieGroup.add(pocket);
+  // two drawstrings hanging from the collar
+  const stringMat = std(0xf1eee4, { roughness: 0.8 });
+  for (const sx of [-1, 1]) {
+    const string = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.19, 0.015), stringMat);
+    string.position.set(sx * 0.052, 1.32, 0.158);
+    string.rotation.z = sx * 0.06;
+    hoodieGroup.add(string);
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.035, 0.022), stringMat);
+    tip.position.set(sx * 0.058, 1.215, 0.158);
+    hoodieGroup.add(tip);
+  }
+
   // --- arms: long white sleeves down to wrists ---
   function buildArm(side) {
     const pivot = new THREE.Group();
@@ -245,6 +276,20 @@ export function createPlayerCharacter() {
       if (pantsAccident) accidentT = 0;
     },
     get pantsAccident() { return pantsAccident; },
+    /** null = ordinary white shirt (host), key from HOODIES = coloured hoodie (guest). */
+    setHoodie(key) {
+      const def = key && HOODIES[key] ? HOODIES[key] : null;
+      if (def) {
+        const color = new THREE.Color(def.three);
+        shirtMat.color.copy(color);
+        shirtShade.color.copy(color).multiplyScalar(0.76);
+        hoodieGroup.visible = true;
+      } else {
+        shirtMat.color.setHex(0xf5f2ea);
+        shirtShade.color.setHex(0xe5e1d6);
+        hoodieGroup.visible = false;
+      }
+    },
     setCarrying(on, boxGroup = null) {
       state.carrying = on;
       if (carryGroup) { carryAnchor.remove(carryGroup); carryGroup = null; }

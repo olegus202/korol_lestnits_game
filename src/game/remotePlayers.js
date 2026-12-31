@@ -75,12 +75,13 @@ export class RemotePlayers {
 
   _create(id, p) {
     const character = createPlayerCharacter();
+    character.setHoodie(p.hoodie || null);
     const root = character.root;
     const label = makeLabel(p.name, p.role);
     root.add(label.sprite);
     this.scene.add(root);
     const rec = {
-      id, character, label, role: p.role, name: p.name,
+      id, character, label, role: p.role, name: p.name, hoodie: p.hoodie || null,
       x: p.x, y: p.y, z: p.z, yaw: p.yaw || 0,
       tx: p.x, ty: p.y, tz: p.z, tyaw: p.yaw || 0,
       carryTier: p.carry ?? null, speed: p.spd || 0, grounded: true,
@@ -132,6 +133,11 @@ export class RemotePlayers {
           rec.name = p.name; rec.role = p.role;
           drawLabel(rec.label, rec.name, rec.role);
         }
+        const hoodie = p.hoodie || null;
+        if (hoodie !== rec.hoodie) {
+          rec.hoodie = hoodie;
+          rec.character.setHoodie(hoodie);
+        }
         rec.tx = Number(p.x) || 0;
         rec.ty = Number(p.y) || 0;
         rec.tz = Number(p.z) || 0;
@@ -173,7 +179,7 @@ export class RemotePlayers {
 
   debugState() {
     return [...this.map.values()].map((rec) => ({
-      name: rec.name, role: rec.role,
+      name: rec.name, role: rec.role, hoodie: rec.hoodie,
       x: +rec.x.toFixed(2), y: +rec.y.toFixed(2), z: +rec.z.toFixed(2),
       yaw: +rec.yaw.toFixed(2), carry: rec.carryTier,
     }));
