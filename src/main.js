@@ -10,10 +10,9 @@ import MANIFEST from './generated/assets.js';
 import { preloadAssets } from './assets.js';
 import {
   FIELD, ZONES, RARITIES, PLAYER, FLOORS, UPGRADE_DEFS, UPGRADE_KEYS, WORKER,
-  STAIRS, BIOLOGY_CLASS, SETTINGS_KEY, getRarity, getZoneByZ,
+  STAIRS, BIOLOGY_CLASS, getRarity, getZoneByZ,
 } from './core/constants.js';
 import { EventBus } from './core/events.js';
-import { loadJSON } from './core/storage.js';
 import { AudioManager } from './core/audio.js';
 import { getUpgradeLevel, getStrength, getStrengthOverride, formatMoney } from './core/rules.js';
 import { GameState } from './game/state.js';
@@ -572,21 +571,23 @@ function applySettings(s) {
   const w = Math.max(1, window.innerWidth);
   const h = Math.max(1, window.innerHeight);
   const dpr = window.devicePixelRatio || 1;
-  let basePR;
-  if (s.quality === 'high') basePR = Math.min(dpr, 2);
-  else if (s.quality === 'medium') basePR = Math.min(dpr, 1.25);
-  else basePR = Math.min(dpr, 0.9);
-  basePR = Math.max(0.65, basePR);
-  // Dynamic resolution from the weak-device optimizer (applies on top of DPR).
-  const pr = Math.max(0.4, basePR * (perf ? perf.scale : 1));
+  // "Качество" (480..1080) caps the internal vertical resolution of the frame.
+  // On smaller windows/high-DPI screens it never renders below native unless
+  // the chosen value is lower; on large/retina screens it acts as a 1080p cap.
+  const targetH = clamp(Math.round(Number(s.resolution) || 1080), 480, 1080);
+  const nativeH = h * Math.min(dpr, 2);
+  const renderH = Math.min(targetH, nativeH);
+  const pr = Math.max(0.35, Math.min(2, renderH / Math.max(1, h)));
   renderer.setPixelRatio(pr);
   renderer.setSize(w, h, false);
   if (composer) {
     composer.setPixelRatio(pr);
     composer.setSize(w, h);
   }
-  useBloom = s.quality === 'high' && !(perf && perf.bloomOff);
+  // "Графика" (low/medium/high): bloom and field decoration layers.
+  useBloom = s.quality === 'high';
   if (bloomPass) bloomPass.enabled = useBloom;
+  try { fieldScene?.setGraphicsLevel?.(s.quality); } catch { /* decoration toggle must not break settings */ }
   if (camera) { camera.aspect = w / h; camera.updateProjectionMatrix(); }
   if (hud) hud.setControlsVisible(s.hints !== false);
   if (!s.pointerLock && document.pointerLockElement) document.exitPointerLock();
@@ -1357,7 +1358,7 @@ function frame(now) {
 
     // Weak-device optimization: purely visual systems of distant rooms are
     // updated at a reduced rate; gameplay collisions and movement stay exact.
-    const perfLow = Boolean(perf && perf.lowPower);
+    const perfLow = Boolean((perf && perf.lowPower) || settings.quality === 'low');
     visualFrame += 1;
     if (!perfLow || (visualFrame & 1) === 0) hubWorld.update(simTime);
     field.update(dt, simTime);
@@ -1410,11 +1411,9 @@ function frame(now) {
   if (useBloom && composer) composer.render(dt);
   else renderer.render(scene, camera);
 
-  // Adaptive resolution / bloom for weak devices (measures active frames).
-  if (perf) {
-    const ev = perf.sample(rawDt, { measure: active });
-    if (ev && ev.changed) applySettings(settings);
-  }
+  // Measure FPS only to enable cheap CPU throttling of distant animations on
+  // weak devices; resolution, bloom and decorations never change automatically.
+  if (perf) perf.sample(rawDt, { measure: active });
 
   // Periodic autosave (state mutations also save immediately).
   if (active && simTime - savedAt > 12) {
@@ -1546,16 +1545,14 @@ async function boot() {
     usingTouch = true;
     setTouchUi(true);
   }
-  // Renderer with graceful WebGL failure message. On likely weak devices (or
-  // when the saved quality is "low") skip MSAA and scene-heavy decorations up
-  // front; the optimizer will further lower resolution/bloom if needed.
-  let savedSettings = {};
-  try { savedSettings = loadJSON(SETTINGS_KEY, {}) || {}; } catch { savedSettings = {}; }
-  const lowEndGuess = guessLowEndDevice() || savedSettings.quality === 'low';
+  // Renderer with graceful WebGL failure message. Picture quality is never
+  // reduced automatically; weak-device help only throttles distant visual
+  // animations (see PerformanceOptimizer).
+  const lowEndGuess = guessLowEndDevice();
   try {
     renderer = new THREE.WebGLRenderer({
       canvas: $id('game-canvas'),
-      antialias: !lowEndGuess,
+      antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
@@ -1576,7 +1573,7 @@ async function boot() {
 
   const w = Math.max(1, window.innerWidth);
   const h = Math.max(1, window.innerHeight);
-  renderer.setPixelRatio(Math.max(0.45, Math.min(window.devicePixelRatio || 1, 2) * perf.scale));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(w, h, false);
 
   scene = new THREE.Scene();
@@ -1597,9 +1594,9 @@ async function boot() {
     bloomPass = null;
   }
 
-  // ---- static 3D world (low-detail decorations on weak devices)
+  // ---- static 3D world (same full decorations on every device)
   hubWorld = buildHubWorld(scene);
-  fieldScene = buildFieldScene(scene, { lowDetail: lowEndGuess || perf.lowPower });
+  fieldScene = buildFieldScene(scene);
   stairsScene = buildStairsScene(scene);
   character = createPlayerCharacter();
   scene.add(character.root);

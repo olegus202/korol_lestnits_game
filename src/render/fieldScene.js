@@ -11,7 +11,7 @@ import { createLowPolyTree, createCrystal, createCloud, glowSprite } from './pro
 import { createBiologyTeacher } from './teacher.js';
 import { addFlatSurface } from './buildUtils.js';
 
-export function buildFieldScene(scene, { lowDetail = false } = {}) {
+export function buildFieldScene(scene) {
   const root = new THREE.Group();
   root.name = 'field-scene';
   root.visible = false;
@@ -23,6 +23,22 @@ export function buildFieldScene(scene, { lowDetail = false } = {}) {
   const zStart = FIELD.startZ; // 20
   const zEnd = FIELD.endZ;     // 420
   const halfW = FIELD.halfWidth; // 14
+
+  // Decoration groups for the manual "Графика" setting (high/medium/out):
+  // all objects are always built (high = full picture); medium/low only hide
+  // the extra decorative layers. Core decorations always stay visible.
+  const decorMid = new THREE.Group();
+  const decorHigh = new THREE.Group();
+  const windowBars = new THREE.Group();
+  decorMid.name = 'decor-mid';
+  decorHigh.name = 'decor-high';
+  windowBars.name = 'window-bars';
+  root.add(decorMid, decorHigh, windowBars);
+  const placeDecor = (obj, i, coreCount, midCount) => {
+    if (i < coreCount) root.add(obj);
+    else if (i < midCount) decorMid.add(obj);
+    else decorHigh.add(obj);
+  };
 
   // --------------------------------------------------------------- ground
   const zMid = (zStart + zEnd) / 2;
@@ -230,10 +246,8 @@ export function buildFieldScene(scene, { lowDetail = false } = {}) {
     }
     const pane = new THREE.Mesh(winPaneGeo, winPaneMat);
     pane.position.set(x, y, zBase + 0.35); root.add(pane);
-    if (!lowDetail) {
-      const bar = new THREE.Mesh(winBarGeo, facadeMat);
-      bar.position.set(x, y, zBase + 0.37); root.add(bar);
-    }
+    const bar = new THREE.Mesh(winBarGeo, facadeMat);
+    bar.position.set(x, y, zBase + 0.37); windowBars.add(bar);
   };
 
   const winRows = [2.2, 5.9, 9.6, 13.3, 17.0, 20.7, 24.4].filter((y) => y + 0.66 < facadeH);
@@ -346,8 +360,7 @@ export function buildFieldScene(scene, { lowDetail = false } = {}) {
   // ---------------------------------------------------- decorative outside
   // Trees and bushes on both sides, denser away from the strip
   const treeColors = [0x3c9a62, 0x2f8a5b, 0x4aa85d, 0x2e7f6e, 0x5aa64d];
-  const treeCount = lowDetail ? 34 : 84;
-  for (let i = 0; i < treeCount; i++) {
+  for (let i = 0; i < 84; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const dist = rng.range(halfW + 5.5, halfW + 30);
     const z = rng.range(zStart + 2, zEnd + 20);
@@ -355,40 +368,36 @@ export function buildFieldScene(scene, { lowDetail = false } = {}) {
     const tree = createLowPolyTree(rng.pick(treeColors), scale, i);
     tree.position.set(side * dist, 0, z);
     tree.rotation.y = rng.range(0, Math.PI * 2);
-    root.add(tree);
+    placeDecor(tree, i, 34, 60);
   }
   // bushes near strip
-  const bushCount = lowDetail ? 18 : 56;
-  for (let i = 0; i < bushCount; i++) {
+  for (let i = 0; i < 56; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const b = new THREE.Mesh(new THREE.IcosahedronGeometry(rng.range(0.45, 0.95), 1), new THREE.MeshStandardMaterial({ color: rng.pick([0x3e9a62, 0x57b06e, 0x2f8759]), roughness: 0.95, flatShading: true }));
     b.position.set(side * rng.range(halfW + 1.6, halfW + 5.2), 0.3, rng.range(zStart + 1, zEnd + 15));
-    b.scale.y = 0.75; root.add(b);
+    b.scale.y = 0.75; placeDecor(b, i, 18, 36);
   }
   // flowers dots
-  const flowerCount = lowDetail ? 48 : 170;
-  for (let i = 0; i < flowerCount; i++) {
+  for (let i = 0; i < 170; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const f = new THREE.Mesh(new THREE.SphereGeometry(rng.range(0.05, 0.1), 5, 4), new THREE.MeshBasicMaterial({ color: rng.pick([0xffe27a, 0xff9bb5, 0xffffff, 0xb6a2ff, 0xffa25c]), toneMapped: false }));
-    f.position.set(side * rng.range(halfW + 0.8, halfW + 15), 0.14, rng.range(zStart, zEnd + 10)); root.add(f);
+    f.position.set(side * rng.range(halfW + 0.8, halfW + 15), 0.14, rng.range(zStart, zEnd + 10)); placeDecor(f, i, 48, 100);
   }
   // crystals in the outer meadow, rarer zones get bigger gems further out
-  const crystalCount = lowDetail ? 10 : 20;
-  for (let i = 0; i < crystalCount; i++) {
+  for (let i = 0; i < 20; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const tier = i % 10;
     const color = RARITIES[tier].hex;
     const c = createCrystal(color, rng.range(0.8, 1.7));
     const zoneStart = zStart + tier * FIELD.zoneLength;
     c.position.set(side * rng.range(halfW + 2.5, halfW + 13), 0, zoneStart + FIELD.zoneLength * 0.5 + rng.range(-10, 10));
-    c.rotation.y = rng.range(0, 6); root.add(c);
+    c.rotation.y = rng.range(0, 6); placeDecor(c, i, 10, 15);
   }
   // rocks
-  const rockCount = lowDetail ? 14 : 46;
-  for (let i = 0; i < rockCount; i++) {
+  for (let i = 0; i < 46; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const r = new THREE.Mesh(new THREE.DodecahedronGeometry(rng.range(0.25, 0.7), 0), new THREE.MeshStandardMaterial({ color: rng.pick([0x7f8994, 0x8e8a82, 0x6f7b86]), roughness: 0.95, flatShading: true }));
-    r.position.set(side * rng.range(halfW + 1.5, halfW + 20), 0.1, rng.range(zStart, zEnd + 15)); r.scale.y = 0.55; r.rotation.y = rng.range(0, 6); root.add(r);
+    r.position.set(side * rng.range(halfW + 1.5, halfW + 20), 0.1, rng.range(zStart, zEnd + 15)); r.scale.y = 0.55; r.rotation.y = rng.range(0, 6); placeDecor(r, i, 14, 28);
   }
   // colorful banners along strip just outside fence
   for (const sx of [-1, 1]) {
@@ -407,29 +416,26 @@ export function buildFieldScene(scene, { lowDetail = false } = {}) {
   // distant hills ring (low poly, beyond meadow)
   const hillMat = new THREE.MeshLambertMaterial({ color: 0x4e8a70, flatShading: true, fog: false });
   const hillMat2 = new THREE.MeshLambertMaterial({ color: 0x5d9a7b, flatShading: true, fog: false });
-  const hillCount = lowDetail ? 14 : 28;
-  for (let i = 0; i < hillCount; i++) {
+  for (let i = 0; i < 28; i++) {
     const side = i % 2 === 0 ? -1 : 1;
     const hill = new THREE.Mesh(new THREE.ConeGeometry(rng.range(26, 48), rng.range(14, 30), 7, 1), i % 3 ? hillMat : hillMat2);
     hill.position.set(side * rng.range(halfW + 46, halfW + 88), 5, 10 + i * 15 + rng.range(-10, 10));
-    hill.rotation.y = rng.range(0, 6); root.add(hill);
+    hill.rotation.y = rng.range(0, 6); placeDecor(hill, i, 14, 20);
   }
   // hills at far end behind gate
-  const farHillCount = lowDetail ? 5 : 9;
-  for (let i = 0; i < farHillCount; i++) {
+  for (let i = 0; i < 9; i++) {
     const hill = new THREE.Mesh(new THREE.ConeGeometry(rng.range(30, 54), rng.range(18, 36), 7, 1), i % 2 ? hillMat : hillMat2);
-    hill.position.set(-88 + i * 22, 8, zEnd + rng.range(48, 82)); root.add(hill);
+    hill.position.set(-88 + i * 22, 8, zEnd + rng.range(48, 82)); placeDecor(hill, i, 5, 7);
   }
 
   // clouds
   const clouds = [];
-  const cloudCount = lowDetail ? 10 : 26;
-  for (let i = 0; i < cloudCount; i++) {
+  for (let i = 0; i < 26; i++) {
     const c = createCloud(rng.range(1.8, 4.2));
     c.position.set(rng.range(-100, 100), rng.range(26, 64), rng.range(40, zEnd + 90));
     c.rotation.y = rng.range(-0.5, 0.5);
     c.userData.speed = rng.range(0.4, 1.2);
-    root.add(c); clouds.push(c);
+    placeDecor(c, i, 10, 18); clouds.push(c);
   }
 
   // sky dome + sun
@@ -462,10 +468,23 @@ export function buildFieldScene(scene, { lowDetail = false } = {}) {
   // world surface + colliders for field floor (flat, always active)
   addFlatSurface(surfaces, -halfW, halfW, zStart, zEnd, 0, { tag: 'field', checkpoint: false });
 
+  let graphicsLevel = 'high';
+  const setGraphicsLevel = (level) => {
+    const lvl = level === 'low' ? 'low' : level === 'medium' ? 'medium' : 'high';
+    graphicsLevel = lvl;
+    decorMid.visible = lvl !== 'low';
+    decorHigh.visible = lvl === 'high';
+    windowBars.visible = lvl !== 'low';
+  };
+  setGraphicsLevel('high');
+
   return {
     root, colliders, surfaces, sky, sun, sunSprite, clouds,
+    get graphicsLevel() { return graphicsLevel; },
+    setGraphicsLevel,
     update(dt, t) {
       for (const c of clouds) {
+        if (c.parent && !c.parent.visible) continue;
         c.position.x += c.userData.speed * dt;
         if (c.position.x > 85) c.position.x = -85;
       }

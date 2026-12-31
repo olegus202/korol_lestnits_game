@@ -14,7 +14,8 @@ const DEFAULTS = {
   sens: 100,
   pointerLock: true,
   hints: true,
-  quality: 'high',
+  quality: 'high',      // Графика: 'low' | 'medium' | 'high'
+  resolution: 1080,     // Качество: высота кадра 480..1080 (p)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +56,10 @@ export class Menus {
     this.callbacks = callbacks;
     this.settings = { ...DEFAULTS, ...loadJSON(SETTINGS_KEY, {}) };
     this.settings.quality = ['high', 'medium', 'low'].includes(this.settings.quality) ? this.settings.quality : 'high';
+    this.settings.resolution = clamp(
+      Math.round((Number(this.settings.resolution) || DEFAULTS.resolution) / 60) * 60,
+      480, 1080,
+    );
 
     this._paused = false;
     this._resetArmed = false;
@@ -116,7 +121,9 @@ export class Menus {
       setSens: $('set-sens'), setSensOut: $('set-sens-out'),
       setPointerlock: $('set-pointerlock'),
       setHints: $('set-hints'),
-      setQuality: $('set-quality'),
+      setGraphics: $('set-graphics'),
+      setResolution: $('set-resolution'),
+      setResolutionOut: $('set-resolution-out'),
       btnFullscreen: $('btn-fullscreen'),
     };
 
@@ -144,7 +151,8 @@ export class Menus {
       sens: clamp(Number(this.el.setSens.value) || 100, 20, 200),
       pointerLock: this.el.setPointerlock.checked,
       hints: this.el.setHints.checked,
-      quality: ['high', 'medium', 'low'].includes(this.el.setQuality.value) ? this.el.setQuality.value : 'high',
+      quality: ['high', 'medium', 'low'].includes(this.el.setGraphics.value) ? this.el.setGraphics.value : 'high',
+      resolution: clamp(Math.round((Number(this.el.setResolution.value) || DEFAULTS.resolution) / 60) * 60, 480, 1080),
     };
   }
 
@@ -161,7 +169,9 @@ export class Menus {
     this.el.setSensOut.textContent = `${s.sens}%`;
     this.el.setPointerlock.checked = Boolean(s.pointerLock);
     this.el.setHints.checked = Boolean(s.hints);
-    this.el.setQuality.value = s.quality;
+    this.el.setGraphics.value = s.quality;
+    this.el.setResolution.value = String(s.resolution);
+    this.el.setResolutionOut.textContent = `${s.resolution}p`;
   }
 
   _applyAudioSettings() {
@@ -215,7 +225,11 @@ export class Menus {
     this.el.setAmbience.addEventListener('change', () => this._onSettingInput());
     this.el.setPointerlock.addEventListener('change', () => this._onSettingInput());
     this.el.setHints.addEventListener('change', () => this._onSettingInput());
-    this.el.setQuality.addEventListener('change', () => this._onSettingInput());
+    this.el.setGraphics.addEventListener('change', () => this._onSettingInput());
+    this.el.setResolution.addEventListener('input', () => {
+      this.el.setResolutionOut.textContent = `${this.el.setResolution.value}p`;
+      this._onSettingInput();
+    });
     this.el.btnFullscreen.addEventListener('click', () => this._toggleFullscreen());
     document.addEventListener('fullscreenchange', () => this._updateFullscreenLabel());
 

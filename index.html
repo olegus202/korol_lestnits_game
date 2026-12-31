@@ -317,18 +317,23 @@
               <div class="settings-card">
                 <h3>Графика</h3>
                 <label class="setting-row">
-                  <span><b>Качество</b><small>Свечение и разрешение</small></span>
-                  <select id="set-quality">
-                    <option value="high">Высокое</option>
-                    <option value="medium">Среднее</option>
-                    <option value="low">Низкое</option>
+                  <span><b>Графика</b><small>Детализация и свечение</small></span>
+                  <select id="set-graphics">
+                    <option value="high">Высокая</option>
+                    <option value="medium">Средняя</option>
+                    <option value="low">Низкая</option>
                   </select>
+                </label>
+                <label class="setting-row">
+                  <span><b>Качество</b><small>Разрешение кадра: 480p–1080p</small></span>
+                  <input type="range" id="set-resolution" min="480" max="1080" step="60" value="1080" />
+                  <output id="set-resolution-out">1080p</output>
                 </label>
                 <label class="setting-row setting-row--inline">
                   <span><b>Полный экран</b><small>Развернуть игру на весь экран</small></span>
                   <button class="btn btn--small" id="btn-fullscreen">На весь экран</button>
                 </label>
-                <div class="settings-note">Настройки сохраняются в браузере. Прогресс тоже. На слабых устройствах игра автоматически снижает разрешение и отключает тяжёлые эффекты (свечение), чтобы держать плавный FPS.</div>
+                <div class="settings-note">Настройки сохраняются в браузере. Прогресс тоже. «Графика» управляет детализацией и свечением, «Качество» — разрешением кадра (480p–1080p). На слабых устройствах игра лишь реже обновляет анимации дальних комнат.</div>
               </div>
             </div>
           </section>
