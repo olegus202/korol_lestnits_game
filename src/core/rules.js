@@ -68,19 +68,48 @@ export function getUpgradeLevel(state, key) {
 }
 export function getUpgradeCost(state, key) {
   const def = UPGRADE_DEFS[key];
+  if (!def) return null;
   const level = getUpgradeLevel(state, key);
-  if (level >= def.max) return null;
-  return def.costs[level];
+  if (Number.isFinite(def.max) && level >= def.max) return null;
+  if (level < def.costs.length) return def.costs[level];
+  // Speed/strength have no level cap: after the listed prices the cost keeps
+  // growing geometrically so upgrades remain available indefinitely.
+  const last = def.costs[def.costs.length - 1];
+  const step = level - def.costs.length + 1;
+  const growth = def.costGrowth ?? 1.35;
+  return Math.max(1, Math.round((last * Math.pow(growth, step)) / 5) * 5);
 }
 export function getPlayerSpeed(state) {
   const lvl = getUpgradeLevel(state, 'speed');
-  const strength = getUpgradeLevel(state, 'strength');
-  // Very heavy (royal) boxes slightly slow the carrier down, but never below base speed.
   return PLAYER.walkSpeed + lvl * UPGRADE_DEFS.speed.perLevel;
+}
+// GitHub Pages hostnames look like "<user>.github.io". Any other launch
+// (start.bat on localhost/LAN, file server, etc.) is treated as a local run.
+const IS_GITHUB_PAGES = typeof location !== 'undefined'
+  && /(^|\.)github\.io$/i.test((location && location.hostname) || '');
+
+/**
+ * Local runs (not GitHub Pages) pin strength to 100 so that every box and
+ * floor is accessible; returns null on GitHub Pages where normal progression
+ * applies. Exported so UI can describe the boost.
+ */
+export function getStrengthOverride() {
+  return IS_GITHUB_PAGES ? null : 100;
+}
+
+/**
+ * Strength value shown to the player and compared against box/floor
+ * requirements: level * 7 (no level cap; floor 6 needs 67) on GitHub Pages;
+ * fixed at 100 on local runs (not GitHub Pages).
+ */
+export function getStrength(state) {
+  const override = getStrengthOverride();
+  if (override != null) return override;
+  return getUpgradeLevel(state, 'strength') * (UPGRADE_DEFS.strength.perLevel ?? 1);
 }
 export function getCarrySpeedFactor(state, carriedTier) {
   if (carriedTier == null) return 1;
-  // Carrying a box is a bit heavier; high strength offsets part of the penalty.
+  // Carrying a box is a bit heavier; high strength (upgrade level) offsets part of the penalty.
   const str = getUpgradeLevel(state, 'strength');
   const basePenalty = 0.03 + carriedTier * 0.008; // 3% .. 10%
   return 1 - Math.max(0.02, basePenalty - str * 0.004);

@@ -1,7 +1,7 @@
 // In-game HUD controller: zone badge, coins, inventory, field/stairs/chase
 // panels, prompts, toasts, flashes and danger vignette.
 import { RARITIES, FLOORS, ZONES, getRarity, getZoneByZ } from '../core/constants.js';
-import { formatMoney } from '../core/rules.js';
+import { formatMoney, getStrength } from '../core/rules.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -72,7 +72,7 @@ export class Hud {
     this._bindState();
     this.refreshCoins(false);
     this.refreshInventory();
-    this.setStats({ speed: state.getUpgradeLevel('speed'), strength: state.getUpgradeLevel('strength'), luck: state.getUpgradeLevel('luck') });
+    this.setStats({ speed: state.getUpgradeLevel('speed'), strength: getStrength(state.data), luck: state.getUpgradeLevel('luck') });
   }
 
   _bindState() {
@@ -82,7 +82,7 @@ export class Hud {
     this.bus.on('inventoryChanged', () => this.refreshInventory());
     this.bus.on('upgradeBought', () => this.setStats({
       speed: this.state.getUpgradeLevel('speed'),
-      strength: this.state.getUpgradeLevel('strength'),
+      strength: getStrength(this.state.data),
       luck: this.state.getUpgradeLevel('luck'),
     }));
     this.bus.on('stateReset', () => {
@@ -147,8 +147,9 @@ export class Hud {
       let base = 0;
       for (const it of items) base += it.price || RARITIES[it.tier]?.price || 0;
       const lo = Math.round(base * FLOORS[0].mult);
-      const hi = Math.round(base * FLOORS[4].mult);
-      this.el.invHint.textContent = `На 1 эт.: ₽${formatMoney(lo)} · на 5 эт.: ₽${formatMoney(hi)} (без удачи)`;
+      const topFloor = FLOORS[FLOORS.length - 1];
+      const hi = Math.round(base * topFloor.mult);
+      this.el.invHint.textContent = `На 1 эт.: ₽${formatMoney(lo)} · на ${topFloor.floor} эт.: ₽${formatMoney(hi)} (без удачи)`;
     }
     for (let i = 0; i < 10; i++) {
       const item = items[i];

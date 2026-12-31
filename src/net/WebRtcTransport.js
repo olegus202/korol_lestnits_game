@@ -1,11 +1,15 @@
-// Serverless transports for multiplayer.
+// Multiplayer transports.
 //
-// Two ways to connect without any third-party programs, servers or sites:
+// Two ways to connect without installing programs, registering anywhere or
+// running a signaling/relay server:
 //   1. BroadcastChannel — two or more tabs of the same browser (zero setup).
 //   2. WebRTC DataChannel with manual copy-paste signaling codes.
-//      No STUN/TURN servers are configured (`iceServers: []`), so browsers
-//      exchange only direct (host) candidates: this works on one computer in
-//      different browsers and between devices on the same Wi-Fi / LAN.
+//      Invite/answer codes are still transferred by hand (no signaling server),
+//      but public STUN servers are used only to discover each peer's public
+//      address so ICE can hole-punch across different networks (home Wi-Fi /
+//      mobile internet). No traffic goes through those servers; on strict
+//      symmetric NAT / CGNAT a direct connection may still fail — there is no
+//      TURN relay by design.
 //
 // Host side is a star: every guest keeps one link to the host, the host
 // relays state between guests. `sendTo` / `broadcast` / callbacks are uniform
@@ -15,8 +19,16 @@
 const CHANNEL_NAME = 'korol-lestnits-mp-v1';
 const SIGNAL_PREFIX = 'KL1:';
 const COMPACT_PREFIX = 'KL2:';
-const ICE_TIMEOUT_MS = 2800;
-const MAX_CANDIDATES = 8;
+const ICE_TIMEOUT_MS = 3500;
+const MAX_CANDIDATES = 12;
+
+// Public STUN servers (only for finding the public IP:port of a peer).
+const STUN_URLS = [
+  'stun:stun.l.google.com:19302',
+  'stun:stun1.l.google.com:19302',
+  'stun:stun.cloudflare.com:3478',
+];
+const RTC_CONFIG = { iceServers: [{ urls: STUN_URLS }] };
 
 // ---------------------------------------------------------------------------
 // Signaling code codec (JSON -> deflate-raw -> base64url)
@@ -64,12 +76,13 @@ async function inflateBytes(bytes) {
 }
 
 // --- Compact signaling (KL2) ------------------------------------------------
-// A WebRTC data-channel SDP is ~590 characters, but almost all of it is fixed
+// A WebRTC data-channel SDP is ~590+ characters, but almost all of it is fixed
 // boilerplate. We keep only what is unique per connection (ICE credentials,
-// DTLS fingerprint, host candidates, setup role) and rebuild a minimal valid
-// SDP on the receiving side. This shrinks invite/answer codes from ~620 to
-// ~215 characters. Anything unusual (non-host/non-UDP candidates, other
-// fingerprint algorithms) falls back to the full SDP format (KL1).
+// DTLS fingerprint, host/srflx/relay candidates, setup role) and rebuild a
+// minimal valid SDP on the receiving side. This shrinks invite/answer codes
+// from ~620 to ~215 characters (a bit more when STUN adds srflx candidates).
+// Anything unusual (non-UDP candidates, other fingerprint algorithms) falls
+// back to the full SDP format (KL1).
 function hexToB64Url(hex) {
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
@@ -116,16 +129,36 @@ function packSdpCompact(kind, sid, sdp) {
       const address = parts[4];
       const port = Number(parts[5]);
       const typ = String(parts[7]).toLowerCase();
-      if (component !== 1 || transport !== 'udp' || typ !== 'host') return null;
+      const typeCode = typ === 'host' ? 0 : typ === 'srflx' ? 1 : typ === 'relay' ? 2 : -1;
+      // Only UDP media-component candidates are needed for the DataChannel;
+      // skip TCP ones if a browser happens to gather them as well.
+      if (component !== 1 || transport !== 'udp') continue;
+      if (typeCode < 0) return null;
       if (!address || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
       if (!Number.isFinite(priority) || priority < 0) return null;
       if (data.c.length >= MAX_CANDIDATES) return null;
       // Chrome hides LAN IPs behind an mDNS UUID hostname
       // ("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.local"). Pack that 16-byte UUID
       // as "@" + base64url to keep the code short.
-      const mdns = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.local$/i.exec(address);
+      const mdns = typeCode === 0
+        ? /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.local$/i.exec(address)
+        : null;
       const packedAddress = mdns ? '@' + hexToB64Url(mdns[1].replace(/-/g, '').toLowerCase()) : address;
-      data.c.push([packedAddress, port, Math.round(priority)]);
+      const entry = [packedAddress, port, Math.round(priority), typeCode];
+      if (typeCode !== 0) {
+        // srflx/relay candidates carry the base (mapped-from) address.
+        const ri = parts.indexOf('raddr');
+        const rpi = parts.indexOf('rport');
+        const raddr = ri >= 0 && parts[ri + 1] ? parts[ri + 1] : '0.0.0.0';
+        const rport = rpi >= 0 ? Number(parts[rpi + 1]) : 0;
+        entry.push(raddr, Number.isInteger(rport) && rport >= 0 && rport <= 65535 ? rport : 0);
+      }
+      // Skip duplicate candidates (multiple STUN servers can yield the same one).
+      const key = entry.join('|');
+      if (!data._seen) data._seen = new Set();
+      if (data._seen.has(key)) continue;
+      data._seen.add(key);
+      data.c.push(entry);
     }
   }
   if (!sawApplication || !data.u || !data.p || !data.f || !data.c.length) return null;
@@ -134,6 +167,7 @@ function packSdpCompact(kind, sid, sdp) {
   if (data.u.length > 64 || data.p.length > 128 || data.f.length > 96 || data.s.length > 32) return null;
   if (!/^[A-Za-z0-9+/_-]+$/.test(data.u) || !/^[A-Za-z0-9+/_-]+$/.test(data.p)) return null;
   if (setup && setup !== (kind === 'offer' ? 'actpass' : 'active')) data.su = setup;
+  delete data._seen;
   return data;
 }
 
@@ -169,7 +203,18 @@ function unpackSdpCompact(data) {
     if (!address || address.length > 120 || /[\r\n\s]/.test(address)) throw new Error('bad candidate');
     if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('bad candidate');
     if (!Number.isFinite(priority) || priority < 0) throw new Error('bad candidate');
-    lines.push(`a=candidate:${i + 1} 1 udp ${Math.round(priority)} ${address} ${port} typ host`);
+    const typeCode = cand.length > 3 ? Number(cand[3]) : 0;
+    const typeName = typeCode === 1 ? 'srflx' : typeCode === 2 ? 'relay' : typeCode === 0 ? 'host' : '';
+    if (!typeName) throw new Error('bad candidate');
+    let extra = '';
+    if (typeName !== 'host') {
+      const raddr = String(cand[4] ?? '0.0.0.0');
+      const rport = Number(cand[5] ?? 0);
+      if (!raddr || raddr.length > 120 || /[\r\n\s]/.test(raddr)) throw new Error('bad candidate');
+      if (!Number.isInteger(rport) || rport < 0 || rport > 65535) throw new Error('bad candidate');
+      extra = ` raddr ${raddr} rport ${rport}`;
+    }
+    lines.push(`a=candidate:${i + 1} 1 udp ${Math.round(priority)} ${address} ${port} typ ${typeName}${extra}`);
   });
   lines.push(
     `a=ice-ufrag:${data.u}`,
@@ -439,7 +484,7 @@ export class WebRtcHostTransport {
     // Only one invite is pending at a time: discard a stale unused offer.
     this._closePending();
     const sid = randomId('p');
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection(RTC_CONFIG);
     const entry = { sid, pc, dc: null, open: false };
     this.pending.set(sid, entry);
     const dc = pc.createDataChannel('korol', { ordered: true });
@@ -584,7 +629,7 @@ export class WebRtcGuestTransport {
     }
     this._cleanupConnection();
     this._closed = false;
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection(RTC_CONFIG);
     this._pc = pc;
     pc.ondatachannel = (ev) => {
       if (this._pc !== pc) return;

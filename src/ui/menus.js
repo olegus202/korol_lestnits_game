@@ -484,13 +484,13 @@ export class Menus {
     );
     const cardCode = h('div', { class: 'net-card' },
       h('div', { class: 'net-card__tag' }, 'WebRTC напрямую · без сторонних серверов'),
-      h('h3', {}, 'По коду — другой браузер или устройство'),
-      h('p', {}, 'Браузеры соединяются напрямую, а коды приглашения вы копируете друг другу сами. Подходит для разных браузеров на одном компьютере и для устройств в одной Wi-Fi / локальной сети.'),
+      h('h3', {}, 'По коду — другой браузер, устройство или город'),
+      h('p', {}, 'Браузеры соединяются напрямую (P2P), а коды приглашения вы копируете друг другу сами. Подходит для разных браузеров на одном компьютере, устройств в одной Wi-Fi / локальной сети и для разных сетей через интернет.'),
       h('div', { class: 'net-card__actions' },
         h('button', { class: 'btn btn--primary', type: 'button', 'data-net': 'hostWebrtc', disabled: busy }, 'Создать комнату по коду'),
         h('button', { class: 'btn', type: 'button', 'data-net': 'joinWebrtc', disabled: busy }, 'Присоединиться по коду'),
       ),
-      h('div', { class: 'net-hint' }, 'Если сеть блокирует прямые соединения (гостевой Wi-Fi, разные сети), используй способ с двумя вкладками.'),
+      h('div', { class: 'net-hint' }, 'Для разных сетей используются публичные STUN-серверы (только чтобы узнать внешний адрес; трафик игры идёт напрямую). Если провайдер/фаервол блокирует P2P (строгий NAT, гостевой Wi-Fi), используй способ с двумя вкладками или одну Wi-Fi-сеть.'),
     );
     return h('div', { class: 'net-methods' }, cardTabs, cardCode);
   }
@@ -651,7 +651,8 @@ export class Menus {
       ['Продано коробок', formatMoney(s.stats.boxesSold || 0)],
       ['Доставлено в Центр', formatMoney(s.stats.boxesDelivered || 0)],
       ['Смена', `№${s.entrance.shiftNumber} · ${s.entrance.processed}/15`],
-      ['Верных решений', `${s.entrance.correct} / ${s.entrance.totalProcessed}`],
+      ['Верных решений в Зоне входа', formatMoney(sum.correct)],
+      ['Ошибок в Зоне входа', formatMoney(sum.wrong)],
       ['Пойман монстром', formatMoney(s.stats.caughtCount || 0)],
       ['Эдитов открыто', `${sum.edits.unlocked} / ${sum.edits.total}`],
     ];

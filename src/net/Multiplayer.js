@@ -78,7 +78,7 @@ function guestPState(profile) {
     spd: round2(clampNum(p.spd, 0, 0, 40)),
     gr: p.gr === false || p.gr === 0 ? 0 : 1,
     carry: cleanCarry(p.carry),
-    str: clampInt(p.str, 0, 0, 10),
+    str: clampInt(p.str, 0, 0, 70),
     inv: clampInt(p.inv, 0, 0, 10),
   };
 }
@@ -93,7 +93,7 @@ function sanitizeGuestPState(msg) {
     gr: msg.gr ? 1 : 0,
     paused: msg.paused ? 1 : 0,
     carry: cleanCarry(msg.carry),
-    str: clampInt(msg.str, 0, 0, 10),
+    str: clampInt(msg.str, 0, 0, 70),
     inv: clampInt(msg.inv, 0, 0, 10),
   };
 }

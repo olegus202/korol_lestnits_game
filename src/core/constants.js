@@ -3,17 +3,22 @@
 export const SAVE_KEY = 'korol-lestnits-save-v1';
 export const SETTINGS_KEY = 'korol-lestnits-settings-v1';
 
+// Strength requirements go from 0 (common boxes) to 35 (royal boxes).
+// A strength upgrade level gives +STRENGTH_PER_LEVEL (7) strength; strength
+// upgrades have no level cap, and floor 6 needs 67 strength (level 10).
+export const STRENGTH_PER_LEVEL = 7;
+
 export const RARITIES = [
-  { key: 'common',    name: 'Обычная',           color: '#b4bfce', hex: 0xb4bfce, price: 10,  minutes: 5,  reqStr: 0, short: 'Обыч.' },
-  { key: 'uncommon',  name: 'Необычная',         color: '#4ee18b', hex: 0x4ee18b, price: 16,  minutes: 6,  reqStr: 1, short: 'Необыч.' },
-  { key: 'rare',      name: 'Редкая',            color: '#45b6ff', hex: 0x45b6ff, price: 28,  minutes: 7,  reqStr: 2, short: 'Редкая' },
-  { key: 'superrare', name: 'Сверхредкая',       color: '#8f7dff', hex: 0x8f7dff, price: 45,  minutes: 8,  reqStr: 3, short: 'Сверхред.' },
-  { key: 'epic',      name: 'Эпическая',         color: '#cc7bff', hex: 0xcc7bff, price: 70,  minutes: 9,  reqStr: 4, short: 'Эпич.' },
-  { key: 'mythic',    name: 'Мифическая',        color: '#ff6b86', hex: 0xff6b86, price: 110, minutes: 10, reqStr: 5, short: 'Мифич.' },
-  { key: 'legendary', name: 'Легендарная',       color: '#ffa040', hex: 0xffa040, price: 175, minutes: 11, reqStr: 6, short: 'Легенд.' },
-  { key: 'ultra',     name: 'Ультра-легендарная', color: '#ffe04d', hex: 0xffe04d, price: 280, minutes: 12, reqStr: 7, short: 'Ультра' },
-  { key: 'divine',    name: 'Божественная',      color: '#7df4ff', hex: 0x7df4ff, price: 440, minutes: 13, reqStr: 8, short: 'Божеств.' },
-  { key: 'royal',     name: 'Королевская',       color: '#ffd24a', hex: 0xffd24a, price: 700, minutes: 15, reqStr: 9, short: 'Королев.' },
+  { key: 'common',    name: 'Обычная',           color: '#b4bfce', hex: 0xb4bfce, price: 10,  minutes: 5,  reqStr: 0,  short: 'Обыч.' },
+  { key: 'uncommon',  name: 'Необычная',         color: '#4ee18b', hex: 0x4ee18b, price: 16,  minutes: 6,  reqStr: 4,  short: 'Необыч.' },
+  { key: 'rare',      name: 'Редкая',            color: '#45b6ff', hex: 0x45b6ff, price: 28,  minutes: 7,  reqStr: 8,  short: 'Редкая' },
+  { key: 'superrare', name: 'Сверхредкая',       color: '#8f7dff', hex: 0x8f7dff, price: 45,  minutes: 8,  reqStr: 12, short: 'Сверхред.' },
+  { key: 'epic',      name: 'Эпическая',         color: '#cc7bff', hex: 0xcc7bff, price: 70,  minutes: 9,  reqStr: 16, short: 'Эпич.' },
+  { key: 'mythic',    name: 'Мифическая',        color: '#ff6b86', hex: 0xff6b86, price: 110, minutes: 10, reqStr: 19, short: 'Мифич.' },
+  { key: 'legendary', name: 'Легендарная',       color: '#ffa040', hex: 0xffa040, price: 175, minutes: 11, reqStr: 23, short: 'Легенд.' },
+  { key: 'ultra',     name: 'Ультра-легендарная', color: '#ffe04d', hex: 0xffe04d, price: 280, minutes: 12, reqStr: 27, short: 'Ультра' },
+  { key: 'divine',    name: 'Божественная',      color: '#7df4ff', hex: 0x7df4ff, price: 440, minutes: 13, reqStr: 31, short: 'Божеств.' },
+  { key: 'royal',     name: 'Королевская',       color: '#ffd24a', hex: 0xffd24a, price: 700, minutes: 15, reqStr: 35, short: 'Королев.' },
 ];
 
 export const FIELD = {
@@ -62,18 +67,22 @@ export const PLAYER = {
 export const UPGRADE_DEFS = {
   speed: {
     key: 'speed', name: 'Скорость', icon: '⚡', accent: '#4fc3ff',
-    max: 10,
+    max: Infinity, // no level cap: can be upgraded indefinitely
     costs: [20, 35, 55, 80, 110, 145, 185, 230, 285, 350],
+    costGrowth: 1.35, // price multiplier per level after the listed costs
     perLevel: 0.36,
   },
   strength: {
     key: 'strength', name: 'Сила', icon: '💪', accent: '#ff8a4c',
-    max: 10,
+    max: Infinity, // no level cap: can be upgraded indefinitely
+    perLevel: STRENGTH_PER_LEVEL, // +7 strength per level; floor 6 needs 67
     costs: [25, 45, 70, 100, 140, 185, 240, 305, 380, 470],
+    costGrowth: 1.35, // price multiplier per level after the listed costs
   },
   luck: {
     key: 'luck', name: 'Удача', icon: '🍀', accent: '#4ee18b',
-    max: 10,
+    max: 5, // luck is capped at 5 levels
+    // Extra legacy prices are kept for refunding saves that had luck > 5.
     costs: [30, 50, 75, 110, 150, 200, 260, 330, 410, 510],
     salePerLevel: 0.05,      // +5% к продаже коробок за уровень
     rareDoublePerLevel: 0.012, // шанс +2 редкости
@@ -85,13 +94,22 @@ export const UPGRADE_DEFS = {
 };
 export const UPGRADE_KEYS = ['speed', 'strength', 'luck'];
 
+// Floor strength gates go from 0 (floor 1) to 67 (floor 6).
 export const FLOORS = [
-  { floor: 1, name: 'Базовый',      y: 3.4,  reqStr: 0, mult: 1.0,  accent: '#56d88e', desc: 'Обычные ступеньки и коридор. Первая дверь продажи.' },
-  { floor: 2, name: 'Бетонный',     y: 6.8,  reqStr: 1, mult: 1.65, accent: '#5db8ff', desc: 'Сломанный лестничный пролёт: перепрыгни провал.' },
-  { floor: 3, name: 'Паркурный',    y: 10.2, reqStr: 3, mult: 2.5,  accent: '#ffb648', desc: 'Две ямы в полу коридора. Прыгай!' },
-  { floor: 4, name: 'Опасный',      y: 13.6, reqStr: 5, mult: 3.75, accent: '#ff6c7a', desc: 'Тяжёлые мешки-молоты качаются поперёк коридора.' },
-  { floor: 5, name: 'Королевский',  y: 17.0, reqStr: 7, mult: 5.5,  accent: '#ffd44d', desc: 'Сломанные ступени и движущиеся платформы над пропастью.' },
+  { floor: 1, name: 'Базовый',      y: 3.4,  reqStr: 0,  mult: 1.0,  accent: '#56d88e', desc: 'Обычные ступеньки и коридор. Первая дверь продажи.' },
+  { floor: 2, name: 'Бетонный',     y: 6.8,  reqStr: 13, mult: 1.65, accent: '#5db8ff', desc: 'Сломанный лестничный пролёт: перепрыгни провал.' },
+  { floor: 3, name: 'Паркурный',    y: 10.2, reqStr: 27, mult: 2.5,  accent: '#ffb648', desc: 'Две ямы в полу коридора. Прыгай!' },
+  { floor: 4, name: 'Опасный',      y: 13.6, reqStr: 40, mult: 3.75, accent: '#ff6c7a', desc: 'Тяжёлые мешки-молоты качаются поперёк коридора.' },
+  { floor: 5, name: 'Королевский',  y: 17.0, reqStr: 54, mult: 5.5,  accent: '#ffd44d', desc: 'Сломанные ступени и движущиеся платформы над пропастью.' },
+  { floor: 6, name: 'Кабинет биологии', y: 20.4, reqStr: 67, mult: 8.0, accent: '#7ef0a2', desc: 'Большой лабиринт кабинета биологии: учительница замечает и догоняет, если видит, и задаёт вопросы за 7 класс.' },
 ];
+
+// 6th floor: biology classroom maze & teacher quiz.
+export const BIOLOGY_CLASS = {
+  floor: 6,
+  reward: 50,
+  questionCount: 100,
+};
 
 export const STAIRS = {
   corridorX: 4.0,
@@ -109,8 +127,15 @@ export const STAIRS = {
   walkwayZ1: -21.6,
   bottomZ0: -22.4,
   bottomZ1: -21.6,
+  // Flight 1 starts a bit further inside the tower, so there is a proper
+  // full-width platform in front of the first step.
+  firstFlightZLow: -24.6,
+  // Where a failed stair run (falling into a pit / off the stairs) sends you:
+  // the very bottom lobby of the tower.
+  bottomSpawn: { x: 0, y: 0, z: -22.6 },
   wallHeight: 3.2,
-  shaftRoof: 20.9,
+  // Six floors: 6 * 3.4 = 20.4 top floor + room for the 6th corridor ceiling.
+  shaftRoof: 24.3,
   gaps: {
     // Narrow enough to clear easily even on an upward ramp.
     2: [[-27.25, -26.7]],

@@ -754,14 +754,10 @@ export function drawKioskPanel(canvas, { key, name, icon, accent, level, max, co
   ctx.font = '400 58px "Russo One", sans-serif';
   let px = 58; while (ctx.measureText(name).width > W - 240 && px > 30) { px -= 2; ctx.font = `400 ${px}px "Russo One", sans-serif`; }
   ctx.fillText(name, 200, 68);
-  // level pips
+  // level (no progress bars; speed/strength are unlimited, luck is capped)
   ctx.font = '700 28px "Manrope", sans-serif'; ctx.fillStyle = '#d5ddea';
-  ctx.fillText(`Уровень ${level} / ${max}`, 200, 120);
-  const pipW = (W - 236 - (max - 1) * 6) / max;
-  for (let i = 0; i < max; i++) {
-    roundRect(ctx, 200 + i * (pipW + 6), 144, pipW, 14, 5);
-    ctx.fillStyle = i < level ? accent : 'rgba(255,255,255,0.12)'; ctx.fill();
-  }
+  const capped = Number.isFinite(max);
+  ctx.fillText(capped ? `Уровень ${level} / ${max}` : `Уровень ${level} · без ограничений`, 200, 120);
   // price row
   ctx.font = '800 34px "Manrope", sans-serif';
   if (cost == null) {

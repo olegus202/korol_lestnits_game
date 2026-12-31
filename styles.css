@@ -212,9 +212,9 @@ kbd {
 .controls-hint.is-hidden { display: none; }
 
 /* ============================== STAIRS HUD ============================== */
-.stairs-hud { position: absolute; top: 86px; left: 50%; transform: translateX(-50%); padding: 9px 14px 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); text-align: center; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
+.stairs-hud { position: absolute; top: 86px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 16px); padding: 9px 14px 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); text-align: center; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
 .stairs-hud__title { font: 700 9.5px/1 var(--font-body); letter-spacing: .2em; color: var(--muted); margin-bottom: 7px; }
-.stairs-floors { display: flex; align-items: center; gap: 5px; }
+.stairs-floors { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; }
 .floor-pip { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 68px; padding: 6px 8px 5px; border-radius: 9px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
 .floor-pip b { font: 400 13px/1 var(--font-display); color: #fff; }
 .floor-pip small { font: 700 8.5px/1 var(--font-body); letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
@@ -236,9 +236,6 @@ kbd {
 .upgrade-card__icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; font-size: 21px; background: color-mix(in srgb, var(--accent) 20%, rgba(0,0,0,.2)); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .upgrade-card__name { font: 400 17px/1.1 var(--font-display); }
 .upgrade-card__lvl { font: 700 10.5px/1.2 var(--font-body); color: var(--accent); margin-top: 2px; letter-spacing: .04em; }
-.upgrade-card__pips { display: flex; gap: 3px; margin-bottom: 8px; }
-.upgrade-card__pips i { flex: 1; height: 5px; border-radius: 99px; background: rgba(255,255,255,.09); }
-.upgrade-card__pips i.on { background: var(--accent); box-shadow: 0 0 7px color-mix(in srgb, var(--accent) 55%, transparent); }
 .upgrade-card__desc { min-height: 48px; font: 600 11.5px/1.4 var(--font-body); color: #bac3d0; }
 .upgrade-card__desc b { color: #fff; }
 .upgrade-card__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; }
@@ -465,6 +462,39 @@ kbd {
 .video-modal__player video { display: block; max-width: 100%; max-height: min(64vh, 640px); width: auto; height: auto; background: #000; }
 .video-modal__foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 18px; border-top: 1px solid var(--line); font: 600 12px/1.4 var(--font-body); color: var(--muted); }
 
+/* biology quiz modal (6th floor) */
+.bio-modal { z-index: 410; }
+.bio-window { position: relative; width: min(760px, 100%); max-height: calc(100dvh - 36px); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 22px 24px 20px; border-radius: 22px; background: radial-gradient(ellipse at 12% 0%, rgba(126, 240, 162, .14), transparent 55%), linear-gradient(165deg, #18211d, #0f1412 72%); border: 1px solid rgba(126, 240, 162, .32); box-shadow: 0 30px 100px rgba(0, 0, 0, .7); animation: modalIn .22s cubic-bezier(.2, .9, .3, 1.05); }
+.bio-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.bio-head .eyebrow { color: #8af2b4; }
+.bio-title { margin: 5px 0 0; font: 400 23px/1.14 var(--font-display); letter-spacing: .02em; color: #fff; }
+.bio-progress { flex: 0 0 auto; padding: 6px 11px; border-radius: 99px; background: rgba(126, 240, 162, .12); border: 1px solid rgba(126, 240, 162, .34); font: 800 10.5px/1.2 var(--font-body); letter-spacing: .05em; text-transform: uppercase; color: #a8f5c6; white-space: nowrap; }
+.bio-question { padding: 14px 16px; border-radius: 14px; background: rgba(255, 255, 255, .045); border: 1px solid var(--line); font: 700 16px/1.42 var(--font-body); color: #f3f6f1; }
+.bio-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.bio-option { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 13px; border-radius: 12px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, .04); color: #e9eef0; font: 600 13px/1.35 var(--font-body); text-align: left; cursor: pointer; transition: border-color .15s, background .15s, transform .12s; }
+.bio-option:hover:not(:disabled) { border-color: rgba(126, 240, 162, .6); background: rgba(126, 240, 162, .09); transform: translateY(-1px); }
+.bio-option:disabled { cursor: default; opacity: .82; }
+.bio-option__key { flex: 0 0 24px; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; background: rgba(255, 255, 255, .08); border: 1px solid var(--line); font: 800 11px/1 var(--font-body); color: #cfe9d8; }
+.bio-option__text { min-width: 0; }
+.bio-option.is-correct { border-color: rgba(53, 208, 127, .85); background: rgba(53, 208, 127, .16); opacity: 1; }
+.bio-option.is-correct .bio-option__key { background: rgba(53, 208, 127, .28); border-color: rgba(53, 208, 127, .7); color: #d6ffe6; }
+.bio-option.is-wrong { border-color: rgba(255, 79, 98, .85); background: rgba(255, 79, 98, .15); opacity: 1; }
+.bio-option.is-wrong .bio-option__key { background: rgba(255, 79, 98, .28); border-color: rgba(255, 79, 98, .7); color: #ffd6da; }
+.bio-feedback { padding: 11px 14px; border-radius: 12px; font: 700 12.5px/1.45 var(--font-body); }
+.bio-feedback.is-good { background: rgba(53, 208, 127, .12); border: 1px solid rgba(53, 208, 127, .42); color: #b6f7d2; }
+.bio-feedback.is-bad { background: rgba(255, 79, 98, .12); border: 1px solid rgba(255, 79, 98, .42); color: #ffc2c9; }
+.bio-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bio-hint { flex: 1 1 240px; font: 600 10.5px/1.4 var(--font-body); color: #8f9a94; }
+.bio-foot .btn { white-space: nowrap; }
+.bio-foot .btn[hidden] { display: none !important; }
+
+.touch-device .bio-window { padding: 14px; gap: 10px; border-radius: 16px; max-height: calc(100dvh - 16px); }
+.touch-device .bio-title { font-size: 18px; }
+.touch-device .bio-question { padding: 10px 12px; font-size: 14px; }
+.touch-device .bio-options { grid-template-columns: 1fr; gap: 7px; }
+.touch-device .bio-option { padding: 9px 10px; font-size: 12.5px; min-height: 42px; }
+.touch-device .bio-hint { font-size: 9.5px; flex-basis: 100%; }
+
 /* caught cutscene */
 .caught-overlay { position: absolute; inset: 0; z-index: 380; background: #050306; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; animation: caughtIn .35s ease; }
 @keyframes caughtIn { from { opacity: 0; filter: brightness(2.5); } }
@@ -661,8 +691,6 @@ button, .upgrade-card, .inv-slot, .pause-tab { touch-action: manipulation; }
 .touch-device .upgrade-card__icon { width: 28px; height: 28px; font-size: 16px; border-radius: 8px; }
 .touch-device .upgrade-card__name { font-size: 13px; }
 .touch-device .upgrade-card__lvl { font-size: 9px; }
-.touch-device .upgrade-card__pips { margin-bottom: 5px; gap: 2px; }
-.touch-device .upgrade-card__pips i { height: 4px; }
 .touch-device .upgrade-card__desc { display: none; }
 .touch-device .upgrade-card__foot { margin-top: 6px; gap: 6px; }
 .touch-device .upgrade-card__price { font-size: 11.5px; }
@@ -787,7 +815,6 @@ button, .upgrade-card, .inv-slot, .pause-tab { touch-action: manipulation; }
   .touch-device .upgrades-hud .panel-heading { display: none; }
   .touch-device .upgrade-card { flex-basis: 156px; padding: 6px 8px 7px; }
   .touch-device .upgrade-card__head { margin-bottom: 3px; }
-  .touch-device .upgrade-card__pips { margin-bottom: 3px; }
   .touch-device .upgrade-card__foot { margin-top: 4px; }
   .touch-device .zone-badge { top: calc(6px + var(--sat)); left: calc(6px + var(--sal)); padding: 4px 8px 4px 4px; }
   .touch-device .zone-badge__icon { width: 30px; height: 30px; flex-basis: 30px; font-size: 16px; }

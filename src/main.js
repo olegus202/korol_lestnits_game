@@ -10,11 +10,11 @@ import MANIFEST from './generated/assets.js';
 import { preloadAssets } from './assets.js';
 import {
   FIELD, ZONES, RARITIES, PLAYER, FLOORS, UPGRADE_DEFS, UPGRADE_KEYS, WORKER,
-  getRarity, getZoneByZ,
+  STAIRS, BIOLOGY_CLASS, getRarity, getZoneByZ,
 } from './core/constants.js';
 import { EventBus } from './core/events.js';
 import { AudioManager } from './core/audio.js';
-import { getUpgradeLevel, formatMoney } from './core/rules.js';
+import { getUpgradeLevel, getStrength, getStrengthOverride, formatMoney } from './core/rules.js';
 import { GameState } from './game/state.js';
 import { MultiplayerController, loadPlayerName, sanitizeName } from './net/Multiplayer.js';
 import { buildHubWorld } from './render/building.js';
@@ -27,9 +27,12 @@ import { EntranceSystem } from './game/entrance.js';
 import { UpgradesSystem } from './game/upgrades.js';
 import { PlayerController, getLocation } from './game/player.js';
 import { RemotePlayers } from './game/remotePlayers.js';
+import { BiologySystem } from './game/biology.js';
+import { MAZE_START, generateMazeLayout, getMazeLayout, getMazeVersion, getMazeWallSegments } from './core/biologyMaze.js';
 import { IntroController } from './ui/intro.js';
 import { Hud } from './ui/hud.js';
 import { Menus } from './ui/menus.js';
+import { BioQuizUI } from './ui/bioQuiz.js';
 
 const $id = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -42,6 +45,7 @@ let character = null, player = null, audio = null, intro = null;
 let bus = null, state = null, hud = null, menus = null;
 let assets = null, network = null;
 let field = null, stairs = null, entrance = null, upgrades = null;
+let biology = null, bioQuiz = null;
 let mp = null, remotePlayers = null;
 let mpName = 'Игрок';
 let appliedGuestSeq = 0;
@@ -52,6 +56,7 @@ let fatalShown = false;
 let simTime = 0;
 let lastTime = 0;
 let currentLocation = 'hub';
+let lastStairsFloor = 0;
 let currentKiosk = null;
 let currentSlot = null;
 let currentDoorFloor = null;
@@ -102,7 +107,8 @@ window.addEventListener('unhandledrejection', (ev) => {
 
 // ---------------------------------------------------------------- helpers
 function isSimActive() {
-  return started && Boolean(menus) && !menus.isPaused() && !menus.isCaughtOpen() && !menus.isVideoModalOpen();
+  return started && Boolean(menus) && !menus.isPaused() && !menus.isCaughtOpen() && !menus.isVideoModalOpen()
+    && !(biology && biology.isQuizOpen());
 }
 
 function isTypingTarget(target) {
@@ -220,6 +226,53 @@ function onGuestCaught(zoneIndex) {
   beginCaughtFlow(zoneIndex, { guest: true });
 }
 
+// ---------------------------------------------------------------- biology classroom glue (floor 6)
+function openBioQuiz(payload) {
+  resetInputState();
+  hud.setPrompt(null);
+  hud.setHoverCard(null);
+  unlockIntent = true;
+  if (document.pointerLockElement) document.exitPointerLock();
+  bioQuiz?.open(payload);
+}
+
+function teleportToMazeStart() {
+  // Wrong biology answer: return to the safe hall at the maze entrance on the
+  // 6th floor (not to the bottom of the staircase). The maze layout stays.
+  const floorY = FLOORS[BIOLOGY_CLASS.floor - 1].y;
+  player.teleport(MAZE_START.x, floorY, MAZE_START.z, { checkpoint: true, camYaw: 0, yaw: Math.PI });
+  lastStairsFloor = BIOLOGY_CLASS.floor;
+  currentLocation = getLocation(player.x, player.z);
+  setWorldVisibility();
+  player.updateCamera(0.016);
+  resetInputState();
+  if (started) {
+    applyAmbienceNow();
+    refreshLocationUi(true);
+    refreshInteraction();
+  }
+}
+
+/** Regenerate the biology maze (on every new ascent to floor 6) and rebuild its meshes/colliders. */
+function refreshBiologyMazeOnAscent() {
+  const info = generateMazeLayout();
+  stairsScene?.rebuildMaze?.();
+  biology?.onMazeLayoutChanged?.();
+  return info;
+}
+
+function onBioQuizClosed() {
+  bioQuiz?.hide();
+  lastTime = performance.now();
+  resetInputState();
+  if (started) {
+    refreshLocationUi(true);
+    refreshInteraction();
+  }
+  pendingRelock = !usingTouch;
+  requestPointerLockSafe();
+}
+
 // ---------------------------------------------------------------- multiplayer glue
 function getNetProfile() {
   const speed = player ? Math.hypot(player.vx || 0, player.vz || 0) : 0;
@@ -234,7 +287,7 @@ function getNetProfile() {
     spd: Math.min(40, speed),
     gr: player ? player.grounded : true,
     carry: field && field.carried ? field.carried.tier : null,
-    str: state ? getUpgradeLevel(state.data, 'strength') : 0,
+    str: state ? getStrength(state.data) : 0,
     inv: state ? state.inventory.length : 0,
   };
 }
@@ -374,7 +427,7 @@ function musicStateNow() {
 function musicDuckNow() {
   if (!started || fatalShown) return 0;
   if (caughtLock || menus?.isCaughtOpen?.() || menus?.isVideoModalOpen?.()) return 0;
-  if (menus?.isPaused()) return 0.45;
+  if (menus?.isPaused() || (biology && biology.isQuizOpen())) return 0.45;
   return 1;
 }
 
@@ -409,6 +462,16 @@ function onIntroDone() {
       : 'Esc / P — меню, настройки и индекс эдитов. WASD — бег, E — действие, Space — прыжок.';
     hud.toast(help, 'info', 5600);
   }, 1500);
+  if (state.migrationNote) {
+    const note = state.migrationNote;
+    state.migrationNote = null;
+    setTimeout(() => { if (started) hud.toast(note, 'gold', 6500); }, 4200);
+  }
+  if (getStrengthOverride() != null) {
+    setTimeout(() => {
+      if (started) hud.toast('Локальный запуск (не GitHub Pages): сила 100 — все коробки и этажи открыты.', 'info', 5200);
+    }, 2800);
+  }
 }
 
 // ---------------------------------------------------------------- settings
@@ -448,6 +511,8 @@ function onResetProgress() {
   const wasGuestCarrier = Boolean(mp && mp.role === 'guest' && mp.phase === 'connected');
   state.reset();
   if (wasGuestCarrier) mp.requestDrop();
+  character?.setPantsAccident?.(false);
+  bioQuiz?.hide();
   caughtLock = false;
   resetInputState();
   player.resetToSpawn();
@@ -455,6 +520,7 @@ function onResetProgress() {
   savedAt = 0;
   renderTime = 0;
   currentLocation = getLocation(player.x, player.z);
+  lastStairsFloor = 0;
   currentKiosk = null; currentSlot = null; currentDoorFloor = null;
   if (document.pointerLockElement) document.exitPointerLock();
   applyAmbienceNow();
@@ -536,7 +602,7 @@ function refreshLocationUi(force = false) {
   } else if (inStairs) {
     const f = stairs.floorAtY(y);
     if (f === 0) {
-      hud.setLocation({ icon: '🪜', eyebrow: 'ЛЕСТНИЦА · 5 ЭТАЖЕЙ', title: 'Площадка у лестницы', sub: 'Поднимись на этаж и продай коробки у двери', theme: 'stairs' });
+      hud.setLocation({ icon: '🪜', eyebrow: 'ЛЕСТНИЦА · 6 ЭТАЖЕЙ', title: 'Площадка у лестницы', sub: 'Поднимись на этаж и продай коробки у двери', theme: 'stairs' });
     } else {
       const def = FLOORS[f - 1];
       hud.setLocation({ icon: '🪜', eyebrow: `ЛЕСТНИЦА · ЭТАЖ ${f}`, title: `${def.name} · ×${def.mult}`, sub: def.desc, theme: 'stairs' });
@@ -548,7 +614,7 @@ function refreshLocationUi(force = false) {
   } else if (loc === 'south_corridor') {
     hud.setLocation({ icon: '🌿', eyebrow: 'КОРИДОР', title: 'К Полю', sub: 'Впереди 10 зон, 10 редкостей и 0 IQ MONSTER', theme: 'field' });
   } else if (loc === 'north_corridor') {
-    hud.setLocation({ icon: '🪜', eyebrow: 'КОРИДОР', title: 'К Лестнице', sub: '5 этажей · чем выше, тем больше множитель продажи', theme: 'stairs' });
+    hud.setLocation({ icon: '🪜', eyebrow: 'КОРИДОР', title: 'К Лестнице', sub: '6 этажей · чем выше, тем больше множитель продажи', theme: 'stairs' });
   } else if (loc === 'east_corridor') {
     hud.setLocation({ icon: '🪪', eyebrow: 'КОРИДОР', title: 'К Зоне входа', sub: 'Смена — 15 человек · верно +5, ошибка −10 монет', theme: 'entrance' });
   } else if (loc === 'west_corridor') {
@@ -630,7 +696,7 @@ function refreshInteraction() {
     const carrying = Boolean(field.carried);
     const locked = carrying || full || !canPick;
     let sub = `₽${rarity.price} · ${rarity.minutes} мин · осталось ${timer}`;
-    if (!canPick) sub += ` · нужна сила ${rarity.reqStr} (у тебя ${getUpgradeLevel(state.data, 'strength')})`;
+    if (!canPick) sub += ` · нужна сила ${rarity.reqStr} (у тебя ${getStrength(state.data)})`;
     else if (full) sub += ' · инвентарь полон (10/10)';
     else if (carrying) sub += ' · сначала донеси текущую коробку';
     hud.setPrompt({
@@ -675,7 +741,11 @@ function refreshInteraction() {
     const lvl = state.getUpgradeLevel(key);
     const cost = state.getUpgradeCost(key);
     if (cost == null) {
-      hud.setPrompt({ key: 'E', title: `${def.icon} ${def.name} · максимум`, sub: 'Все 10 уровней уже куплены', locked: true });
+      hud.setPrompt({
+        key: 'E', title: `${def.icon} ${def.name} · максимум`,
+        sub: Number.isFinite(def.max) ? `Достигнут максимум: ${lvl} / ${def.max}` : 'Максимальный уровень',
+        locked: true,
+      });
     } else {
       const afford = state.coins >= cost;
       const idx = UPGRADE_KEYS.indexOf(key) + 1;
@@ -711,7 +781,8 @@ function resetInputState() {
 
 function isSimActiveNow() {
   return started && !fatalShown && Boolean(menus)
-    && !menus.isPaused() && !menus.isCaughtOpen() && !menus.isVideoModalOpen() && !caughtLock;
+    && !menus.isPaused() && !menus.isCaughtOpen() && !menus.isVideoModalOpen() && !caughtLock
+    && !(biology && biology.isQuizOpen());
 }
 
 function setWorldVisibility() {
@@ -877,7 +948,8 @@ document.addEventListener('pointerlockchange', () => {
   const intentional = unlockIntent;
   pointerLocked = false;
   unlockIntent = false;
-  if (wasLocked && !intentional && started && !fatalShown && menus && !menus.isPaused() && !menus.isCaughtOpen() && !caughtLock) {
+  if (wasLocked && !intentional && started && !fatalShown && menus && !menus.isPaused() && !menus.isCaughtOpen() && !caughtLock
+    && !(biology && biology.isQuizOpen())) {
     // Esc exited pointer lock: treat it as a pause request.
     if (menus.getSettings().pointerLock) menus.openPause('main');
   }
@@ -901,6 +973,24 @@ function onKeyDown(ev) {
   const code = ev.code;
   if (isTypingTarget(ev.target)) return;
   if (!started) return;
+
+  // Biology quiz modal is open: answer with 1..4, continue with Enter/Space;
+  // Escape/P/Tab are blocked so the pause menu cannot overlap the question.
+  if (biology && biology.isQuizOpen()) {
+    if (code === 'Escape' || code === 'KeyP' || code === 'Tab') { ev.preventDefault(); return; }
+    const m = /^(?:Digit|Numpad)([1-4])$/.exec(code);
+    if (m) {
+      ev.preventDefault();
+      if (!biology.isAnswered()) biology.answer(Number(m[1]) - 1);
+      return;
+    }
+    if (code === 'Enter' || code === 'NumpadEnter' || code === 'Space') {
+      ev.preventDefault();
+      if (biology.isAnswered()) biology.closeQuiz();
+      return;
+    }
+    return;
+  }
 
   if (code === 'Escape' || code === 'KeyP') {
     if (menus.isCaughtOpen()) return;
@@ -1107,7 +1197,9 @@ function frame(now) {
     if (keys.has('ArrowUp')) pitchIn += 1;
     if (keys.has('ArrowDown')) pitchIn -= 1;
     if (yawIn !== 0 || pitchIn !== 0) {
-      player.rotateCamera(yawIn * 1.9 * mult * dt, pitchIn * 0.95 * mult * dt);
+      // In first-person (biology maze) ArrowUp looks up, matching the mouse.
+      const pitchSign = player.isFirstPerson?.() ? -1 : 1;
+      player.rotateCamera(yawIn * 1.9 * mult * dt, pitchIn * 0.95 * mult * pitchSign * dt);
     }
 
     // Player movement & physics (keyboard + virtual joystick).
@@ -1137,9 +1229,23 @@ function frame(now) {
       }
     }
 
+    // Every new ascent to floor 6 regenerates the biology maze layout.
+    if (currentLocation === 'stairs') {
+      const sf = stairs.floorAtY(player.y);
+      if (sf !== lastStairsFloor) {
+        if (sf === BIOLOGY_CLASS.floor && lastStairsFloor !== BIOLOGY_CLASS.floor) {
+          refreshBiologyMazeOnAscent();
+        }
+        lastStairsFloor = sf;
+      }
+    } else {
+      lastStairsFloor = 0;
+    }
+
     hubWorld.update(simTime);
     field.update(dt, simTime);
     stairs.update(dt, simTime, currentLocation === 'stairs');
+    biology?.update(dt, simTime, currentLocation === 'stairs');
     entrance.update(dt, simTime);
     currentKiosk = upgrades.update(dt, simTime, currentLocation === 'upgrades');
     fieldScene.update(dt, simTime);
@@ -1212,6 +1318,8 @@ function installDebugHooks() {
     get network() { return network; },
     get multiplayer() { return mp; },
     get remotePlayers() { return remotePlayers; },
+    get biology() { return biology; },
+    get bioQuiz() { return bioQuiz; },
     get scenes() { return { hubWorld, fieldScene, stairsScene }; },
     get renderer() { return renderer; },
     get touchUi() { return touchUiEnabled; },
@@ -1227,13 +1335,23 @@ function installDebugHooks() {
       };
     },
     teleport(x, y, z, opts = {}) {
+      const prevFloor = lastStairsFloor;
       player.teleport(x, y, z, opts);
       currentLocation = getLocation(x, z);
+      const newFloor = currentLocation === 'stairs' && stairs ? stairs.floorAtY(player.y) : 0;
+      if (newFloor === BIOLOGY_CLASS.floor && prevFloor !== BIOLOGY_CLASS.floor) {
+        refreshBiologyMazeOnAscent();
+      }
+      lastStairsFloor = newFloor;
       setWorldVisibility();
       player.updateCamera(0.016);
       if (menus?.isPaused()) menus.closePause();
       if (started) { applyAmbienceNow(); refreshLocationUi(true); refreshInteraction(); }
     },
+    randomizeMaze() { return refreshBiologyMazeOnAscent(); },
+    get mazeLayout() { return getMazeLayout(); },
+    get mazeVersion() { return getMazeVersion(); },
+    get mazeSegments() { return getMazeWallSegments(); },
     skipIntro() { intro?.finishImmediately(); },
     refresh() { if (started) { refreshLocationUi(true); refreshInteraction(); } },
     debug() {
@@ -1244,6 +1362,8 @@ function installDebugHooks() {
         player: {
           x: player.x, y: player.y, z: player.z, vy: player.vy,
           grounded: player.grounded, camYaw: player.camYaw, camPitch: player.camPitch,
+          maxSpeed: +Number(player.maxSpeed || 0).toFixed(2),
+          firstPerson: player.isFirstPerson?.() ?? false,
         },
         coins: state.coins,
         inventory: state.inventory.length,
@@ -1257,6 +1377,8 @@ function installDebugHooks() {
         upgrades: upgrades.debugState(),
         net: mp ? mp.getUiState() : null,
         remotes: remotePlayers ? remotePlayers.debugState() : [],
+        biology: biology ? biology.debugState() : null,
+        maze: getMazeLayout(),
         music: audio?.musicInfo ? audio.musicInfo() : null,
       };
     },
@@ -1364,7 +1486,7 @@ async function boot() {
   player.getCarry = () => (field && field.carried ? { tier: field.carried.tier } : null);
   player.onFall = () => {
     hud.flash('red');
-    hud.toast('Упал в провал! Возврат к последней надёжной площадке.', 'bad', 2400);
+    hud.toast('Неудача на Лестнице! Ты снова в самом низу, у подножия лестницы.', 'bad', 2600);
     player.shake(0.35);
   };
 
@@ -1400,6 +1522,24 @@ async function boot() {
     callbacks: {
       onPendulumHit,
       onSale: onStairsSale,
+    },
+  });
+  // Floor 6 biology classroom: teacher, quiz and trousers accident.
+  bioQuiz = new BioQuizUI({
+    onAnswer: (idx) => { biology?.answer(idx); },
+    onContinue: () => { biology?.closeQuiz(); },
+  });
+  biology = new BiologySystem({
+    stairsRoot: stairsScene.root, state, audio, bus, player,
+    callbacks: {
+      onQuizShow: (payload) => openBioQuiz(payload),
+      onQuizResult: (result) => {
+        bioQuiz?.showResult(result);
+        if (result.correct) hud.flash('gold'); else hud.flash('red');
+      },
+      onQuizClose: () => onBioQuizClosed(),
+      onWrongTeleport: () => teleportToMazeStart(),
+      onPantsAccident: (active) => { character?.setPantsAccident?.(Boolean(active)); },
     },
   });
   entrance = new EntranceSystem({

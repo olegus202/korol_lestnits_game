@@ -69,6 +69,9 @@ export function createPlayerCharacter() {
   const lensMat = new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.16, depthWrite: false, toneMapped: false });
 
   // --- legs & boots ---
+  const pantsAccidentMatFront = new THREE.MeshStandardMaterial({ color: 0xe9c52c, roughness: 0.55, side: THREE.DoubleSide });
+  const pantsAccidentMatBack = new THREE.MeshStandardMaterial({ color: 0x6e4423, roughness: 0.65, side: THREE.DoubleSide });
+  const pantsOverlays = [];
   function buildLeg(side) {
     const pivot = new THREE.Group();
     pivot.position.set(side * 0.108, 0.9, 0);
@@ -78,6 +81,17 @@ export function createPlayerCharacter() {
     // cuff
     const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.086, 0.1, 9), pantsMat);
     cuff.position.y = -0.72; pivot.add(cuff);
+    // "accident" overlays: yellow front half, brown back half (hidden normally)
+    const frontHalf = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.098, 0.091, 0.76, 10, 1, true, -Math.PI / 2, Math.PI),
+      pantsAccidentMatFront,
+    );
+    frontHalf.position.y = -0.375; frontHalf.visible = false; pivot.add(frontHalf); pantsOverlays.push(frontHalf);
+    const backHalf = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.098, 0.091, 0.76, 10, 1, true, Math.PI / 2, Math.PI),
+      pantsAccidentMatBack,
+    );
+    backHalf.position.y = -0.375; backHalf.visible = false; pivot.add(backHalf); pantsOverlays.push(backHalf);
     // boot: shaft, toe, sole, laces
     const boot = new THREE.Group();
     boot.position.set(0, -0.82, 0.02);
@@ -185,6 +199,31 @@ export function createPlayerCharacter() {
   carryAnchor.position.set(0, 0.9, 0.44);
   body.add(carryAnchor);
 
+  // Coloured drips for the pants accident (yellow in front, brown behind).
+  const dripGroup = new THREE.Group();
+  dripGroup.visible = false;
+  body.add(dripGroup);
+  const drips = [];
+  const dripMatY = new THREE.MeshBasicMaterial({ color: 0xf2cf35, toneMapped: false });
+  const dripMatB = new THREE.MeshBasicMaterial({ color: 0x6b3f1e, toneMapped: false });
+  {
+    const geo = new THREE.SphereGeometry(0.021, 7, 5);
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 3; k++) {
+        // yellow drops down the front of each trouser leg
+        const dy = new THREE.Mesh(geo, dripMatY);
+        dy.scale.set(1, 1.7, 1);
+        const recY = { mesh: dy, x: side * (0.085 + k * 0.022), z: 0.118, phase: (k * 0.29 + (side > 0 ? 0.11 : 0)) % 1, dropH: 0.46 };
+        dripGroup.add(dy); drips.push(recY);
+        // brown drops behind
+        const db = new THREE.Mesh(geo, dripMatB);
+        db.scale.set(1, 1.7, 1);
+        const recB = { mesh: db, x: side * (0.085 + k * 0.022), z: -0.105, phase: (k * 0.33 + (side > 0 ? 0.17 : 0.42)) % 1, dropH: 0.44 };
+        dripGroup.add(db); drips.push(recB);
+      }
+    }
+  }
+
   const shadow = blobShadow(0.95);
   shadow.position.y = 0.022;
   root.add(shadow);
@@ -193,10 +232,19 @@ export function createPlayerCharacter() {
   let phase = 0;
   let runBlend = 0;
   let carryBlend = 0;
+  let pantsAccident = false;
+  let accidentT = 0;
   const state = { carrying: false };
 
   const player = {
     root, body, carryAnchor, headGroup, legL, legR, armL, armR, shadow,
+    setPantsAccident(on) {
+      pantsAccident = Boolean(on);
+      for (const m of pantsOverlays) m.visible = pantsAccident;
+      dripGroup.visible = pantsAccident;
+      if (pantsAccident) accidentT = 0;
+    },
+    get pantsAccident() { return pantsAccident; },
     setCarrying(on, boxGroup = null) {
       state.carrying = on;
       if (carryGroup) { carryAnchor.remove(carryGroup); carryGroup = null; }
@@ -240,6 +288,16 @@ export function createPlayerCharacter() {
       // carried box follows body sway
       carryAnchor.position.y = 0.92 + Math.sin(phase) * 0.015 * carryBlend;
       carryAnchor.rotation.x = -0.07 * carryBlend + body.rotation.x * 0.4;
+      // dripping coloured drops while the pants accident is active
+      if (pantsAccident) {
+        accidentT += dt;
+        for (const d of drips) {
+          const k = (accidentT * 1.35 + d.phase) % 1;
+          d.mesh.position.set(d.x, 0.42 - k * d.dropH, d.z);
+          const sc = 0.65 + Math.sin(k * Math.PI) * 0.75;
+          d.mesh.scale.set(sc, sc * 1.9, sc);
+        }
+      }
     },
   };
   player.update(0, {});

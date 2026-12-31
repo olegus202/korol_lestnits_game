@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { FIELD, ZONES, RARITIES, PLAYER, getRarity } from '../core/constants.js';
 import { RNG } from '../core/rng.js';
-import { getUpgradeLevel, rollBoxTier, formatMoney } from '../core/rules.js';
+import { getStrength, rollBoxTier, formatMoney } from '../core/rules.js';
 import { createBoxModel } from '../render/props.js';
 import { drawBoxLabel, sleepSpriteTexture, alertSpriteTexture } from '../render/textures.js';
 import { createBoxModel as makeCarriedBox } from '../render/props.js';
@@ -130,10 +130,11 @@ export class FieldSystem {
       alert.visible = false;
       this.sceneRoot.add(alert);
 
-      // Faster than a carrying player at walking pace, so circling instead of
-      // running to the Center gets you caught; each next zone is noticeably
-      // faster (+0.3 m/s): 8.0 in zone 1 up to 10.7 m/s in zone 10.
-      const speed = 8.0 + zone.index * 0.3;
+      // Base speed scale: 8.0 + 0.3 per zone. The base monster is 1.25x faster
+      // (10.0 m/s), every higher zone is 2x faster (16.6 .. 21.4 m/s), so they
+      // catch up even without speed upgrades.
+      const baseSpeed = 8.0 + zone.index * 0.3;
+      const speed = zone.index === 0 ? baseSpeed * 1.25 : baseSpeed * 2;
       const monster = {
         zoneIndex: zone.index, zone, tier: zone.tier, rarity,
         sprite, mat, zzz, alert, baseW: w, baseH: h,
@@ -144,7 +145,7 @@ export class FieldSystem {
       this.monsters.push(monster);
       this._updateMonsterVisual(monster, 0.01, 0);
     });
-    this._labelStrength = getUpgradeLevel(this.state.data, 'strength');
+    this._labelStrength = getStrength(this.state.data);
     this.refreshLabels();
   }
 
@@ -190,13 +191,13 @@ export class FieldSystem {
     const rarity = getRarity(slot.tier);
     drawBoxLabel(slot.canvas, {
       tier: slot.tier, price: rarity.price, minutes: rarity.minutes, reqStr: rarity.reqStr,
-      strength: getUpgradeLevel(this.state.data, 'strength'), upgraded: slot.upgraded,
+      strength: getStrength(this.state.data), upgraded: slot.upgraded,
     });
     slot.labelTex.needsUpdate = true;
   }
 
   refreshLabels() {
-    const str = getUpgradeLevel(this.state.data, 'strength');
+    const str = getStrength(this.state.data);
     this._labelStrength = str;
     for (const slot of this.slots) if (slot.active) this._redrawSlotLabel(slot);
   }
@@ -254,7 +255,7 @@ export class FieldSystem {
   }
 
   canPickSlot(slot) {
-    const strength = getUpgradeLevel(this.state.data, 'strength');
+    const strength = getStrength(this.state.data);
     return strength >= getRarity(slot.tier).reqStr;
   }
 
@@ -271,7 +272,7 @@ export class FieldSystem {
     }
     const rarity = getRarity(slot.tier);
     if (!this.canPickSlot(slot)) {
-      const str = getUpgradeLevel(this.state.data, 'strength');
+      const str = getStrength(this.state.data);
       this.callbacks.toast?.(`Нужна сила ${rarity.reqStr} (у тебя ${str}). Прокачай силу в Центре.`, 'bad');
       this.audio.play('gateLocked');
       return { ok: false, reason: 'locked' };

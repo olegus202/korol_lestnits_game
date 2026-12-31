@@ -98,7 +98,7 @@ export function buildHubWorld(scene) {
 
   // --- Signs above openings inside the hub ---
   addWallSign(root, {
-    title: 'ЛЕСТНИЦА', subtitle: '5 этажей · продажа коробок · чем выше, тем дороже',
+    title: 'ЛЕСТНИЦА', subtitle: '6 этажей · продажа коробок · чем выше, тем дороже',
     accent: '#ffa040', width: 1024, height: 192,
     x: 0, y: 3.68, z: -H + 0.035, w: 4.6, h: 0.86, rotY: 0,
   });
@@ -123,7 +123,7 @@ export function buildHubWorld(scene) {
   addAdPoster(root, ['КОД ОТ', 'ДОМОФОНА', '67-67', 'спроси у Тихона'], 5.9, 2.0, -H + 0.04, 1.0, 1.32, 0, { paper: '#dfe5d4', accent: '#27466f' });
   addAdPoster(root, ['ПОТЕРЯЛСЯ', '0 IQ MONSTER', 'вернуть', 'когда догонит'], -5.8, 2.02, H - 0.04, 1.0, 1.32, Math.PI, { paper: '#efe3c6', accent: '#1d6e48' });
   addAdPoster(root, ['ЛИФТ', 'НЕ РАБОТАЕТ', 'ходите', 'пешком'], 5.8, 2.02, H - 0.04, 1.0, 1.32, Math.PI, { paper: '#e8d9bd', accent: '#8a2d22' });
-  addAdPoster(root, ['СДАЁТСЯ', 'КОРОБКА', '5 этаж', 'торг'], H - 0.045, 2.0, 5.9, 1.0, 1.3, -Math.PI / 2, { paper: '#e4d6ec', accent: '#6a3c9c' });
+  addAdPoster(root, ['СДАЁТСЯ', 'КОРОБКА', '6 этаж', 'торг'], H - 0.045, 2.0, 5.9, 1.0, 1.3, -Math.PI / 2, { paper: '#e4d6ec', accent: '#6a3c9c' });
   addAdPoster(root, ['ВНИМАНИЕ', '0 IQ MONSTER', 'спит —', 'не буди'], -H + 0.045, 2.0, -5.9, 1.0, 1.3, Math.PI / 2, { paper: '#e8d7bb', accent: '#a4362a' });
 
   // Hub props in corners
@@ -225,7 +225,7 @@ export function buildHubWorld(scene) {
       });
     }
     addAdPoster(root, ['ПРОКАЧКИ', 'СКОРОСТЬ', 'СИЛА', 'УДАЧА'], -12.3, 1.9, 2.455, 0.86, 1.1, Math.PI, { paper: '#e7dcef', accent: '#6a3a9e' });
-    addAdPoster(root, ['ХОЧЕШЬ', 'НА 5 ЭТАЖ?', 'качай', 'силу'], -16.7, 1.9, -2.455, 0.86, 1.1, 0, { paper: '#e9dfc8', accent: '#a45c15' });
+    addAdPoster(root, ['ХОЧЕШЬ', 'НА 6 ЭТАЖ?', 'качай', 'силу'], -16.7, 1.9, -2.455, 0.86, 1.1, 0, { paper: '#e9dfc8', accent: '#a45c15' });
     for (const [x, phase] of [[-11.2, 0.6], [-14.5, 2.2], [-17.8, 3.9]]) {
       const bulb = createHangingBulb({ x, yTop: ch, z: 0, wireLength: 0.55, color: 0xe4c7ff, light: x > -13, intensity: 15, distance: 8, flicker: false, phase, glowScale: 1.3 });
       root.add(bulb.group); bulbs.push(bulb);

@@ -1,8 +1,10 @@
-// Third-person player controller: input-relative movement, ramps/platforms,
-// circle-vs-AABB collisions, checkpoints, fall respawn and orbit camera.
+// Player controller: input-relative movement, ramps/platforms, circle-vs-AABB
+// collisions, checkpoints, fall respawn, orbit camera outside the biology maze
+// and a first-person camera while inside the floor 6 maze.
 import * as THREE from 'three';
-import { PLAYER, FIELD, WORLD, STAIRS } from '../core/constants.js';
+import { PLAYER, FIELD, WORLD, STAIRS, FLOORS, BIOLOGY_CLASS } from '../core/constants.js';
 import { getPlayerSpeed, getCarrySpeedFactor } from '../core/rules.js';
+import { isInsideMaze } from '../core/biologyMaze.js';
 
 const STEP_UP = 0.46;
 const STEP_DOWN = 0.62;
@@ -11,6 +13,9 @@ const SUPPORT_EDGE = 0.07;
 const SUBSTEP = 0.17;
 const FLOOR_H = 3.4;
 const CAM_PAD = 0.14;
+const FIRST_PERSON_EYE = 1.62;
+const FIRST_PERSON_MIN_PITCH = -1.15; // look up
+const FIRST_PERSON_MAX_PITCH = 1.15;  // look down
 
 /** Coarse world region used for HUD, ambience and scene visibility. */
 export function getLocation(x, z) {
@@ -38,12 +43,15 @@ export function getCameraCeiling(x, y, z, loc) {
   if (loc === 'entrance' || loc === 'upgrades') return 3.6;
   if (loc === 'stairs') {
     // Corridors on floors 1..5 have their own low ceiling; the shaft itself is tall.
-    if (z < -37.9 && Math.abs(x) <= STAIRS.flightX + 0.45 && y > 1.7) {
-      const f = Math.max(1, Math.min(5, Math.round(y / FLOOR_H)));
-      if (Math.abs(y - f * FLOOR_H) < 1.7) return f * FLOOR_H + 3.05;
+    // Floor 6 (biology classroom) is a full-width room with the same low ceiling.
+    if (z < -37.9 && y > 1.7) {
+      const f = Math.max(1, Math.min(FLOORS.length, Math.round(y / FLOOR_H)));
+      if (Math.abs(y - f * FLOOR_H) < 1.7) {
+        if (f === FLOORS.length || Math.abs(x) <= STAIRS.flightX + 0.45) return f * FLOOR_H + 3.05;
+      }
     }
-    if (z > -22.5 && y < 1.8) return 3.1; // ground lobby under the first flight / walkway
-    return 20.9;
+    if (z > STAIRS.firstFlightZLow - 0.5 && y < 1.8) return 3.1; // ground lobby in front of the first flight
+    return STAIRS.shaftRoof;
   }
   return 4.4;
 }
@@ -93,6 +101,9 @@ export class PlayerController {
     this.cameraTarget = new THREE.Vector3();
     this.shakeAmt = 0;
     this._shakeT = 0;
+    this._firstPerson = false;
+    this._fpBobPhase = 0;
+    this._fpBobAmt = 0;
 
     this.x = PLAYER.spawn.x;
     this.y = PLAYER.spawn.y;
@@ -107,6 +118,7 @@ export class PlayerController {
     this.fallStartY = this.y;
     this.checkpoint = { x: PLAYER.spawn.x, y: PLAYER.spawn.y, z: PLAYER.spawn.z };
     this.speedNow = 0;
+    this.maxSpeed = PLAYER.walkSpeed;
     this.stepTimer = 0;
     this.lastFallAt = -10;
     this._landEvent = false;
@@ -221,9 +233,21 @@ export class PlayerController {
   }
 
   _fallRespawn() {
-    this.x = this.checkpoint.x;
-    this.y = this.checkpoint.y;
-    this.z = this.checkpoint.z;
+    // Any failure on the staircase tower (falling into a pit, off a flight,
+    // through a gap or off a platform) sends the player to the very bottom
+    // lobby in front of the first flight, not to a checkpoint on the floor.
+    const tw = WORLD.tower;
+    const inTower = this.x >= tw.x0 - 0.6 && this.x <= tw.x1 + 0.6
+      && this.z >= tw.z0 - 0.6 && this.z <= tw.z1 + 0.8;
+    if (inTower) {
+      this.x = STAIRS.bottomSpawn.x;
+      this.y = STAIRS.bottomSpawn.y;
+      this.z = STAIRS.bottomSpawn.z;
+    } else {
+      this.x = this.checkpoint.x;
+      this.y = this.checkpoint.y;
+      this.z = this.checkpoint.z;
+    }
     this._resetMotion();
     this.grounded = true;
     this.support = null;
@@ -325,9 +349,12 @@ export class PlayerController {
 
     const data = this.state.data;
     const carry = this.getCarry ? this.getCarry() : null;
-    const isField = this.z >= FIELD.startZ - 0.2;
-    let maxSpeed = isField ? getPlayerSpeed(data) : PLAYER.walkSpeed;
+    // Inside the biology maze the player always moves at the starting speed;
+    // the upgraded speed returns as soon as he leaves the maze rectangle.
+    const inBiologyMaze = this._inBiologyMaze();
+    let maxSpeed = inBiologyMaze ? PLAYER.walkSpeed : getPlayerSpeed(data);
     if (carry) maxSpeed *= getCarrySpeedFactor(data, carry.tier);
+    this.maxSpeed = maxSpeed;
 
     const inF = input.forward || 0;
     const inR = input.right || 0;
@@ -548,21 +575,73 @@ export class PlayerController {
     };
   }
 
+  /** True while the player is inside the floor 6 biology maze (first-person mode). */
+  _inBiologyMaze() {
+    if (Math.abs(this.y - FLOORS[BIOLOGY_CLASS.floor - 1].y) > 1.25) return false;
+    return isInsideMaze(this.x, this.z);
+  }
+
+  isFirstPerson() { return this._firstPerson; }
+
+  _firstPersonCamera(dt) {
+    const pitch = this.camPitch;
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    const fx = -Math.sin(this.camYaw) * cp;
+    const fy = -sp;
+    const fz = -Math.cos(this.camYaw) * cp;
+
+    // Subtle head bob while walking.
+    const moving = this.grounded && this.speedNow > 1.2;
+    this._fpBobAmt += ((moving ? 1 : 0) - this._fpBobAmt) * Math.min(1, dt * 8);
+    if (moving) this._fpBobPhase += dt * (5.2 + this.speedNow * 0.55);
+    const bob = Math.sin(this._fpBobPhase * 2) * 0.018 * this._fpBobAmt;
+
+    // Screen shake (hits, catches, falls).
+    this.shakeAmt = Math.max(0, (this.shakeAmt || 0) - dt * 2.6);
+    let sx = 0, sy = 0, sz = 0;
+    if (this.shakeAmt > 0) {
+      this._shakeT = (this._shakeT || 0) + dt * 41;
+      const a = this.shakeAmt * 0.22;
+      sx = Math.sin(this._shakeT * 1.13) * a;
+      sy = Math.cos(this._shakeT * 1.71) * a;
+      sz = Math.sin(this._shakeT * 0.87) * a;
+    }
+
+    const ex = this.x + sx * 0.5;
+    const ey = this.y + FIRST_PERSON_EYE + bob + sy * 0.5;
+    const ez = this.z + sz * 0.5;
+    return {
+      x: ex, y: ey, z: ez,
+      tx: ex + fx, ty: ey + fy, tz: ez + fz,
+    };
+  }
+
   updateCamera(dt) {
     if (!this.camera) return;
-    const c = this._orbitConstrained(dt);
+    const firstPerson = this._inBiologyMaze();
+    if (firstPerson !== this._firstPerson) {
+      this._firstPerson = firstPerson;
+      this.camSnap = true;
+      if (!firstPerson) {
+        this.camPitch = Math.max(PLAYER.camera.minPitch, Math.min(PLAYER.camera.maxPitch, this.camPitch));
+      }
+    }
+    const c = firstPerson ? this._firstPersonCamera(dt) : this._orbitConstrained(dt);
     this.camera.position.set(c.x, c.y, c.z);
     this.camera.lookAt(c.tx, c.ty, c.tz);
     this.cameraTarget.set(c.tx, c.ty, c.tz);
-    // Hide the model when the camera is squeezed inside it (first-person-like).
-    if (this.character) this.character.root.visible = this.camDistance > 0.72;
+    if (this.character) {
+      // In the maze the whole game is first-person, so the model is hidden.
+      this.character.root.visible = !firstPerson && this.camDistance > 0.72;
+    }
   }
 
-  /** Space / arrows orbit. Called from the main loop. */
+  /** Space / arrows orbit (third-person) or turn the view (first-person). */
   rotateCamera(dYaw, dPitch) {
     this.camYaw += dYaw;
-    const minP = PLAYER.camera.minPitch;
-    const maxP = PLAYER.camera.maxPitch;
+    const minP = this._firstPerson ? FIRST_PERSON_MIN_PITCH : PLAYER.camera.minPitch;
+    const maxP = this._firstPerson ? FIRST_PERSON_MAX_PITCH : PLAYER.camera.maxPitch;
     this.camPitch = Math.max(minP, Math.min(maxP, this.camPitch + dPitch));
     // keep yaw bounded
     if (this.camYaw > Math.PI * 4) this.camYaw -= Math.PI * 4;

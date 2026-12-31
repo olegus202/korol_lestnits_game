@@ -1,7 +1,7 @@
 // Upgrades room: three kiosks (Speed / Strength / Luck) + HUD cards.
 import * as THREE from 'three';
 import { UPGRADE_DEFS, UPGRADE_KEYS, PLAYER } from '../core/constants.js';
-import { getUpgradeCost, getPlayerSpeed, getCarrySpeedFactor, getLuckSaleMult, workerReward } from '../core/rules.js';
+import { getUpgradeCost, getPlayerSpeed, getCarrySpeedFactor, getLuckSaleMult, workerReward, getStrength, getStrengthOverride } from '../core/rules.js';
 import { makeDynamicPanel, addSignPlane, addBox } from '../render/buildUtils.js';
 import { drawKioskPanel, signTexture } from '../render/textures.js';
 import { createUpgradeEmblem, glowSprite } from '../render/props.js';
@@ -19,18 +19,28 @@ const DESCRIPTIONS = {
   speed: (state) => {
     const cur = getPlayerSpeed(state.data);
     const next = PLAYER.walkSpeed + (state.getUpgradeLevel('speed') + 1) * UPGRADE_DEFS.speed.perLevel;
-    return `Скорость бега на Поле: <b>${cur.toFixed(1)} → ${next.toFixed(1)} м/с</b>. Помогает убегать от 0 IQ MONSTER и быстрее носить коробки.`;
+    return `Скорость бега: <b>${cur.toFixed(1)} → ${next.toFixed(1)} м/с</b>. Действует везде, кроме лабиринта биологии (там всегда стартовая ${PLAYER.walkSpeed.toFixed(1)} м/с). Помогает убегать от 0 IQ MONSTER и быстрее носить коробки.`;
   },
   strength: (state) => {
+    const def = UPGRADE_DEFS.strength;
     const lvl = state.getUpgradeLevel('strength');
-    const next = Math.min(10, lvl + 1);
-    return `Доступ к коробкам с требованием силы <b>${next}</b> и к верхним этажам Лестницы. Перенос тяжёлых коробок замедляет меньше.`;
+    const override = getStrengthOverride();
+    if (override != null) {
+      return `Сила: <b>${override}</b> — локальный запуск (не GitHub Pages): все коробки и этажи открыты. На GitHub Pages сила растёт на +${def.perLevel} за уровень без ограничения (коробки — сила 0…35, для 6 этажа нужно 67).`;
+    }
+    const cur = getStrength(state.data);
+    const next = (lvl + 1) * def.perLevel;
+    return `Сила: <b>${cur} → ${next}</b>. Коробки требуют силу 0…35 (королевские — 35), этажи Лестницы — до 67 (6 этаж). Уровень силы можно повышать без ограничений. Перенос тяжёлых коробок замедляет меньше.`;
   },
   luck: (state) => {
+    const def = UPGRADE_DEFS.luck;
     const lvl = state.getUpgradeLevel('luck');
     const saleNow = Math.round((getLuckSaleMult(state.data) - 1) * 100);
-    const saleNext = Math.round((getLuckSaleMult({ upgrades: { ...state.data.upgrades, luck: lvl + 1 } }) - 1) * 100);
     const rewardNow = workerReward(state.data, true);
+    if (Number.isFinite(def.max) && lvl >= def.max) {
+      return `Максимальный уровень удачи (${def.max}). Цена продажи коробок: <b>+${saleNow}%</b>, награда за верную проверку: <b>${rewardNow}</b>.`;
+    }
+    const saleNext = Math.round((getLuckSaleMult({ upgrades: { ...state.data.upgrades, luck: lvl + 1 } }) - 1) * 100);
     const rewardNext = workerReward({ upgrades: { ...state.data.upgrades, luck: lvl + 1 } }, true);
     return `Цена продажи коробок: <b>+${saleNow}% → +${saleNext}%</b>. Шанс более редких коробок на Поле, награда за верную проверку: <b>${rewardNow} → ${rewardNext}</b>.`;
   },
@@ -177,7 +187,6 @@ export class UpgradesSystem {
             <div class="upgrade-card__lvl"></div>
           </div>
         </div>
-        <div class="upgrade-card__pips"></div>
         <div class="upgrade-card__desc"></div>
         <div class="upgrade-card__foot">
           <div class="upgrade-card__price"></div>
@@ -196,7 +205,6 @@ export class UpgradesSystem {
       this.cardEls[key] = {
         card,
         lvl: card.querySelector('.upgrade-card__lvl'),
-        pips: card.querySelector('.upgrade-card__pips'),
         desc: card.querySelector('.upgrade-card__desc'),
         price: card.querySelector('.upgrade-card__price'),
         buy: buyBtn,
@@ -212,13 +220,8 @@ export class UpgradesSystem {
       const canAfford = cost != null && this.state.coins >= cost;
       const c = this.cardEls[key];
       if (!c) continue;
-      c.lvl.textContent = `Уровень ${lvl} / ${def.max}`;
-      c.pips.innerHTML = '';
-      for (let i = 0; i < def.max; i++) {
-        const pip = document.createElement('i');
-        if (i < lvl) pip.className = 'on';
-        c.pips.appendChild(pip);
-      }
+      const capped = Number.isFinite(def.max);
+      c.lvl.textContent = capped ? `Уровень ${lvl} / ${def.max}` : `Уровень ${lvl} · без ограничений`;
       c.desc.innerHTML = DESCRIPTIONS[key](this.state);
       if (cost == null) {
         c.price.textContent = 'МАКСИМУМ';
@@ -240,7 +243,9 @@ export class UpgradesSystem {
     const cost = getUpgradeCost(this.state.data, kiosk.key);
     kiosk.panel.redraw({
       key: kiosk.key, name: def.name, icon: def.icon, accent: def.accent,
-      level: this.state.getUpgradeLevel(kiosk.key), max: def.max, cost,
+      level: this.state.getUpgradeLevel(kiosk.key),
+      max: Number.isFinite(def.max) ? def.max : null,
+      cost,
       canAfford: cost != null && this.state.coins >= cost,
     });
   }
