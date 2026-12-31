@@ -12,7 +12,7 @@ import { RNG, createSeed } from '../core/rng.js';
 // v5: speed/strength lost their level caps (can be upgraded indefinitely);
 // luck is capped at 5 levels (excess legacy levels are refunded).
 // Strength now gives +1 per level (strength value = upgrade level; boxes need
-// 0..5, floor 6 needs 10), so existing v5 strength levels keep their unlocks.
+// 0..35, floor 6 needs 67).
 const SAVE_VERSION = 5;
 
 export class GameState {
@@ -98,7 +98,7 @@ export class GameState {
     for (let i = 0; i < Math.min(str, costs.length); i++) refund += costs[i];
     this.data.coins = (this.data.coins || 0) + refund;
     this.data.upgrades.strength = 0;
-    this.migrationNote = `Сила пересчитана под новую шкалу: уровни силы сброшены, ${refund} монет возвращено. Теперь сила растёт на +1 за уровень без ограничения (коробки — сила 0…5, этажи — до 10).`;
+    this.migrationNote = `Сила пересчитана под новую шкалу: уровни силы сброшены, ${refund} монет возвращено. Теперь сила растёт на +1 за уровень без ограничения (коробки — сила 0…35, этажи — до 67).`;
   }
 
   /** Luck is capped at 5 levels; refund any legacy levels above the cap. */

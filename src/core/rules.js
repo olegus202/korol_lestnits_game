@@ -127,7 +127,7 @@ export function getStrengthOverride() {
 
 /**
  * Strength value shown to the player and compared against box/floor
- * requirements: +1 per upgrade level (no level cap; floor 6 needs 10) on
+ * requirements: +1 per upgrade level (no level cap; floor 6 needs 67) on
  * GitHub Pages; fixed at 100 on local runs (not GitHub Pages).
  */
 export function getStrength(state) {
