@@ -74,8 +74,11 @@ export class FieldSystem {
     this.sleepTex = sleepTex; this.alertTex = alertTex;
 
     // ---------------- boxes ----------------
+    // Per-rarity limit: common zones hold 5 boxes, uncommon 4, rare 3,
+    // superrare 2 and every rarer zone only 1 (20 slots total).
     for (const zone of ZONES) {
-      for (let s = 0; s < FIELD.boxesPerZone; s++) {
+      const limit = getRarity(zone.tier).maxBoxes;
+      for (let s = 0; s < limit; s++) {
         const container = new THREE.Group();
         this.sceneRoot.add(container);
 
@@ -162,15 +165,24 @@ export class FieldSystem {
     const monsterZ = zone.endZ - FIELD.monsterEndInset;
     const maxZ = monsterZ - cfg.monsterClearance;
     const siblings = this.slots.filter((o) => o !== slot && o.zoneIndex === zone.index && o.active);
+    const others = avoidPlayer && this.callbacks.getOtherPositions ? this.callbacks.getOtherPositions() : null;
     let pick = null;
     let fallback = null;
+    let fallbackScore = -Infinity;
     for (let i = 0; i < cfg.attempts; i++) {
       const x = this.rng.range(minX, maxX);
       const z = this.rng.range(minZ, maxZ);
-      fallback = { x, z };
+      // Track the roomiest candidate so even a failed search (e.g. 5 boxes
+      // in one zone) does not stack boxes on top of each other.
+      let score = Infinity;
+      for (const o of siblings) score = Math.min(score, Math.hypot(o.x - x, o.z - z));
+      if (avoidPlayer) {
+        score = Math.min(score, Math.hypot(this.player.x - x, this.player.z - z));
+        if (others) for (const o of others) score = Math.min(score, Math.hypot(o.x - x, o.z - z));
+      }
+      if (score > fallbackScore) { fallbackScore = score; fallback = { x, z }; }
       if (siblings.some((o) => Math.hypot(o.x - x, o.z - z) < cfg.slotSpacing)) continue;
       if (avoidPlayer && Math.hypot(this.player.x - x, this.player.z - z) < cfg.playerClearance) continue;
-      const others = avoidPlayer && this.callbacks.getOtherPositions ? this.callbacks.getOtherPositions() : null;
       if (others && others.some((o) => Math.hypot(o.x - x, o.z - z) < cfg.playerClearance)) continue;
       pick = { x, z };
       break;
@@ -231,9 +243,20 @@ export class FieldSystem {
     this._redrawSlotLabel(slot);
   }
 
+  /** Respawn delay for the box that was in this slot (rarer boxes wait longer). */
+  _respawnDelay(slot) {
+    const rarity = getRarity(slot.tier);
+    return Math.max(4, rarity.respawnSeconds ?? 22);
+  }
+
+  /** Delivered boxes come back faster than expired ones. */
+  _deliveryRespawnDelay(slot) {
+    return Math.max(4, Math.round(this._respawnDelay(slot) * FIELD.deliveryRespawnFactor));
+  }
+
   _expireSlot(slot) {
     slot.active = false;
-    slot.respawnAt = this.clock + FIELD.respawnSeconds;
+    slot.respawnAt = this.clock + this._respawnDelay(slot);
     slot.model.visible = false;
     slot.label.visible = false;
     const dist = Math.hypot(this.player.x - slot.x, this.player.z - slot.z);
@@ -333,7 +356,7 @@ export class FieldSystem {
     }
     const slot = c.slot;
     slot.active = false;
-    slot.respawnAt = this.clock + 14; // fresh box appears in this slot soon
+    slot.respawnAt = this.clock + this._deliveryRespawnDelay(slot); // fresh box appears soon
     this.cancelCarry();
     this.state.addBoxToInventory(c.item);
     const m = this.monsters[c.zoneIndex];
@@ -499,7 +522,7 @@ export class FieldSystem {
     const slot = rc.slot;
     if (slot) {
       slot.active = false;
-      slot.respawnAt = this.clock + 14;
+      slot.respawnAt = this.clock + this._deliveryRespawnDelay(slot);
       slot.container.visible = false;
       if (slot.model) slot.model.visible = false;
       slot.label.visible = false;

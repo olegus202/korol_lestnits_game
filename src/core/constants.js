@@ -8,17 +8,21 @@ export const SETTINGS_KEY = 'korol-lestnits-settings-v1';
 // upgrades have no level cap, and floor 6 needs 67 strength (level 10).
 export const STRENGTH_PER_LEVEL = 7;
 
+// maxBoxes — how many boxes of this rarity can be on the Field at once (one
+// zone per rarity). respawnSeconds — delay before a new box appears after the
+// previous one expires. Low rarities have more boxes and come back faster;
+// rare tiers are limited to a single box and take longer to respawn.
 export const RARITIES = [
-  { key: 'common',    name: 'Обычная',           color: '#b4bfce', hex: 0xb4bfce, price: 10,  minutes: 5,  reqStr: 0,  short: 'Обыч.' },
-  { key: 'uncommon',  name: 'Необычная',         color: '#4ee18b', hex: 0x4ee18b, price: 16,  minutes: 6,  reqStr: 4,  short: 'Необыч.' },
-  { key: 'rare',      name: 'Редкая',            color: '#45b6ff', hex: 0x45b6ff, price: 28,  minutes: 7,  reqStr: 8,  short: 'Редкая' },
-  { key: 'superrare', name: 'Сверхредкая',       color: '#8f7dff', hex: 0x8f7dff, price: 45,  minutes: 8,  reqStr: 12, short: 'Сверхред.' },
-  { key: 'epic',      name: 'Эпическая',         color: '#cc7bff', hex: 0xcc7bff, price: 70,  minutes: 9,  reqStr: 16, short: 'Эпич.' },
-  { key: 'mythic',    name: 'Мифическая',        color: '#ff6b86', hex: 0xff6b86, price: 110, minutes: 10, reqStr: 19, short: 'Мифич.' },
-  { key: 'legendary', name: 'Легендарная',       color: '#ffa040', hex: 0xffa040, price: 175, minutes: 11, reqStr: 23, short: 'Легенд.' },
-  { key: 'ultra',     name: 'Ультра-легендарная', color: '#ffe04d', hex: 0xffe04d, price: 280, minutes: 12, reqStr: 27, short: 'Ультра' },
-  { key: 'divine',    name: 'Божественная',      color: '#7df4ff', hex: 0x7df4ff, price: 440, minutes: 13, reqStr: 31, short: 'Божеств.' },
-  { key: 'royal',     name: 'Королевская',       color: '#ffd24a', hex: 0xffd24a, price: 700, minutes: 15, reqStr: 35, short: 'Королев.' },
+  { key: 'common',    name: 'Обычная',           color: '#b4bfce', hex: 0xb4bfce, price: 10,  minutes: 5,  reqStr: 0,  short: 'Обыч.',    maxBoxes: 5, respawnSeconds: 10 },
+  { key: 'uncommon',  name: 'Необычная',         color: '#4ee18b', hex: 0x4ee18b, price: 16,  minutes: 6,  reqStr: 4,  short: 'Необыч.',  maxBoxes: 4, respawnSeconds: 13 },
+  { key: 'rare',      name: 'Редкая',            color: '#45b6ff', hex: 0x45b6ff, price: 28,  minutes: 7,  reqStr: 8,  short: 'Редкая',   maxBoxes: 3, respawnSeconds: 17 },
+  { key: 'superrare', name: 'Сверхредкая',       color: '#8f7dff', hex: 0x8f7dff, price: 45,  minutes: 8,  reqStr: 12, short: 'Сверхред.', maxBoxes: 2, respawnSeconds: 22 },
+  { key: 'epic',      name: 'Эпическая',         color: '#cc7bff', hex: 0xcc7bff, price: 70,  minutes: 9,  reqStr: 16, short: 'Эпич.',    maxBoxes: 1, respawnSeconds: 28 },
+  { key: 'mythic',    name: 'Мифическая',        color: '#ff6b86', hex: 0xff6b86, price: 110, minutes: 10, reqStr: 19, short: 'Мифич.',   maxBoxes: 1, respawnSeconds: 34 },
+  { key: 'legendary', name: 'Легендарная',       color: '#ffa040', hex: 0xffa040, price: 175, minutes: 11, reqStr: 23, short: 'Легенд.',  maxBoxes: 1, respawnSeconds: 42 },
+  { key: 'ultra',     name: 'Ультра-легендарная', color: '#ffe04d', hex: 0xffe04d, price: 280, minutes: 12, reqStr: 27, short: 'Ультра',   maxBoxes: 1, respawnSeconds: 50 },
+  { key: 'divine',    name: 'Божественная',      color: '#7df4ff', hex: 0x7df4ff, price: 440, minutes: 13, reqStr: 31, short: 'Божеств.', maxBoxes: 1, respawnSeconds: 60 },
+  { key: 'royal',     name: 'Королевская',       color: '#ffd24a', hex: 0xffd24a, price: 700, minutes: 15, reqStr: 35, short: 'Королев.', maxBoxes: 1, respawnSeconds: 72 },
 ];
 
 export const FIELD = {
@@ -27,18 +31,17 @@ export const FIELD = {
   zoneLength: 40,     // 5x the old 8 m zone
   endZ: 420,          // startZ + 10 * zoneLength
   halfWidth: 14.0,    // 2x the old 7 m half-width
-  boxesPerZone: 2,
   // Boxes spawn at random spots inside their zone (on every (re)spawn).
   boxSpawn: {
     marginX: 1.8,           // keep clear of side fences
     startMarginZ: 2.4,      // keep clear of zone border / arch
     monsterClearance: 2.6,  // never spawn behind or next to the sleeping monster
-    slotSpacing: 3.6,       // minimum distance between the two boxes of a zone
+    slotSpacing: 3.6,       // minimum distance between boxes of a zone
     playerClearance: 2.2,   // don't drop a respawned box right onto the player
-    attempts: 32,
+    attempts: 48,           // more attempts for zones with 4-5 boxes
   },
   monsterEndInset: 8.0, // monster sleeps slightly closer to the zone start (8 m from far border)
-  respawnSeconds: 22,
+  deliveryRespawnFactor: 0.64, // delivery respawns are faster than expiry respawns (14s/22s)
 };
 
 export const ZONES = Array.from({ length: FIELD.sections }, (_, i) => {
