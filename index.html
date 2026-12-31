@@ -168,6 +168,22 @@
         <div id="inventory-slots" class="inventory-slots"></div>
       </section>
 
+      <!-- multiplayer chat -->
+      <section id="mp-chat" class="mp-chat hidden" aria-label="Чат сетевой игры">
+        <button id="mp-chat-toggle" class="mp-chat__toggle" type="button" aria-expanded="true" aria-label="Свернуть или развернуть чат">
+          <span>💬 Чат</span>
+          <span id="mp-chat-unread" class="mp-chat__unread hidden">0</span>
+          <span class="mp-chat__chev">▾</span>
+        </button>
+        <div class="mp-chat__body" id="mp-chat-body">
+          <div id="mp-chat-log" class="mp-chat__log" aria-live="polite"></div>
+          <form id="mp-chat-form" class="mp-chat__form" autocomplete="off">
+            <input id="mp-chat-input" class="mp-chat__input" type="text" maxlength="180" placeholder="Сообщение… (Enter)" autocomplete="off" spellcheck="false" aria-label="Сообщение в чат" />
+            <button class="btn btn--small btn--primary mp-chat__send" type="submit">Отправить</button>
+          </form>
+        </div>
+      </section>
+
       <!-- touch controls (shown on phones/tablets and after first touch) -->
       <div id="touch-controls" class="touch-controls" aria-hidden="true">
         <div id="touch-stick" class="touch-stick" aria-label="Виртуальный джойстик движения">
@@ -312,7 +328,7 @@
                   <span><b>Полный экран</b><small>Развернуть игру на весь экран</small></span>
                   <button class="btn btn--small" id="btn-fullscreen">На весь экран</button>
                 </label>
-                <div class="settings-note">Настройки сохраняются в браузере. Прогресс тоже.</div>
+                <div class="settings-note">Настройки сохраняются в браузере. Прогресс тоже. На слабых устройствах игра автоматически снижает разрешение и отключает тяжёлые эффекты (свечение), чтобы держать плавный FPS.</div>
               </div>
             </div>
           </section>
@@ -365,13 +381,14 @@
                 <h3>Управление</h3>
                 <ul class="key-list">
                   <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>бег относительно камеры</span></li>
-                  <li><kbd>Мышь</kbd><span>вращение камеры (клик — захват мыши)</span></li>
+                  <li><kbd>Мышь</kbd><span>вращение камеры (клик — захват мыши); движение мышью вверх поднимает взгляд примерно до 45° вверх</span></li>
                   <li><kbd>←</kbd><kbd>→</kbd><span>поворот камеры с клавиатуры</span></li>
                   <li><kbd>Space</kbd><span>прыжок (нужен на Паркурных этажах)</span></li>
                   <li><kbd>E</kbd><span>взять коробку / продать / купить прокачку</span></li>
                   <li><kbd>F</kbd> / <kbd>R</kbd><span>зелёная / красная кнопка в Зоне входа</span></li>
                   <li><kbd>Tab</kbd><span>освободить или снова захватить мышь (для кнопок интерфейса)</span></li>
                   <li><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><span>быстрая покупка прокачек в комнате Прокачек</span></li>
+                  <li><kbd>Enter</kbd><span>в сетевой игре — открыть чат и написать сообщение (Esc — закрыть ввод)</span></li>
                   <li><kbd>Esc</kbd> / <kbd>P</kbd><span>пауза и настройки</span></li>
                   <li><kbd>📱</kbd><span>телефон/планшет: левый джойстик — бег, свайп по экрану — камера, кнопки «Действие» и «Прыжок»</span></li>
                 </ul>
@@ -396,6 +413,7 @@
                   <li><kbd>Кофты</kbd><span>у хоста белая рубашка без кофты, гости получают кофты по очереди: 1-й — красную, 2-й — зелёную, 3-й — синюю и так далее — 16 цветов, как в Minecraft.</span></li>
                   <li><kbd>Своё у каждого</kbd><span>у каждого игрока свои коробки, свой 0 IQ MONSTER и своя логика бега и препятствий на Лестнице — они считаются локально в браузере и не тормозят от медленного интернета или чужой паузы. По сети передаются только аватары игроков (до 8 человек) и подарки.</span></li>
                   <li><kbd>Подарки</kbd><span>вкладка «Подарки»: можно отдать одну из своих коробок или подарить деньги. Получатель должен подтвердить или отклонить подарок; до ответа вещь удерживается, при отказе/отмене/истечении 60 секунд возвращается.</span></li>
+                  <li><kbd>Чат</kbd><span>во время сетевой игры нажми Enter (или кнопку «💬 Чат»), напиши сообщение и отправь — его увидят все игроки комнаты. Чат можно свернуть; новые сообщения в свёрнутом чате показывают счётчик.</span></li>
                   <li><kbd>Личное</kbd><span>монеты, инвентарь, прокачки, эдиты и смена в Зоне входа у каждого свои и сохраняются в его браузере; подарки меняют их по обоюдному согласию.</span></li>
                 </ul>
               </div>

@@ -17,9 +17,10 @@
 // Gifts: a player can offer one of their boxes or coins; the recipient confirms
 // or declines; the host relays guest-to-guest gift messages.
 //
-// Wire protocol (NET_PROTOCOL_VERSION = 2):
-//   guest -> host : HELLO, PSTATE, BYE, GIFT_* (to host or relayed via host)
-//   host -> guest : WELCOME, STATE, REJECT, HOST_CLOSING, GIFT_*
+// Wire protocol (NET_PROTOCOL_VERSION = 3):
+//   guest -> host : HELLO, PSTATE, BYE, CHAT, GIFT_* (to host or relayed via host)
+//   host -> guest : WELCOME (includes recent chat history), STATE, CHAT, REJECT,
+//                   HOST_CLOSING, GIFT_*
 import { NET_PROTOCOL_VERSION } from './NetworkAdapter.js';
 import {
   BroadcastHostTransport, BroadcastGuestTransport,
@@ -58,6 +59,14 @@ export function sanitizeName(raw) {
     .trim()
     .slice(0, 18);
   return s || 'Игрок';
+}
+
+export function sanitizeChatText(raw) {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
 }
 
 export function loadPlayerName() {
@@ -192,6 +201,9 @@ export class MultiplayerController {
     this.busy = false;
     this.incomingGifts = new Map(); // gid -> incoming gift offer
     this.outgoingGifts = new Map(); // gid -> outgoing gift offer (with escrow)
+    this.chatLog = [];              // last chat messages (host: history for late joiners)
+    this._chatCooldown = new Map(); // host: senderId -> last message timestamp
+    this._chatLastSent = 0;         // guest: client-side send cooldown
     this._tickAcc = 0;
     this._giftAcc = 0;
     this._joinToken = 0;
@@ -617,6 +629,7 @@ export class MultiplayerController {
           hoodie: p.hoodie || null, guestNumber: p.guestNumber || 0,
         })),
         world,
+        chat: this.chatLog.slice(-30),
       });
       const hoodieLabel = HOODIES[peer.hoodie]?.label || 'цветная';
       this.handlers.onNotice?.(`${peer.name} подключился к игре (гость ${peer.guestNumber}, ${hoodieLabel} кофта)!`, 'good');
@@ -659,6 +672,10 @@ export class MultiplayerController {
       }
       case 'BYE': {
         this._onHostPeerClose(peerId);
+        break;
+      }
+      case 'CHAT': {
+        this._acceptChat(peerId, msg.text);
         break;
       }
       case 'GIFT_OFFER': {
@@ -791,6 +808,82 @@ export class MultiplayerController {
   flush() {
     if (this.role !== 'host') return;
     this._hostBroadcastNow();
+  }
+
+  // ------------------------------------------------------------ chat
+  _sanitizeChatMessage(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const text = sanitizeChatText(raw.text);
+    if (!text) return null;
+    const fromId = String(raw.fromId || '').slice(0, 48);
+    const role = raw.role === 'host' ? 'host' : 'guest';
+    const hoodie = role === 'guest' && typeof raw.hoodie === 'string' && HOODIES[raw.hoodie] ? raw.hoodie : null;
+    return {
+      t: 'CHAT',
+      fromId,
+      fromName: sanitizeName(raw.fromName || 'Игрок'),
+      role,
+      hoodie,
+      text,
+      ts: Number.isFinite(Number(raw.ts)) ? Number(raw.ts) : Date.now(),
+    };
+  }
+
+  /** Host: validate, rate-limit, store, broadcast and show a chat message. */
+  _acceptChat(fromId, rawText) {
+    if (this.role !== 'host') return false;
+    const text = sanitizeChatText(rawText);
+    if (!text || !fromId) return false;
+    const now = Date.now();
+    const last = this._chatCooldown.get(fromId) || 0;
+    if (now - last < 250) return false;
+    let fromName = 'Игрок';
+    let role = 'guest';
+    let hoodie = null;
+    if (fromId === this.hostId) {
+      fromName = sanitizeName(this.getProfile?.().name);
+      role = 'host';
+    } else {
+      const peer = this.peers.get(fromId);
+      if (!peer || !peer.joined) return false;
+      fromName = sanitizeName(peer.name || 'Игрок');
+      role = 'guest';
+      hoodie = peer.hoodie || null;
+    }
+    this._chatCooldown.set(fromId, now);
+    const msg = { t: 'CHAT', fromId, fromName, role, hoodie, text, ts: now };
+    this.chatLog.push(msg);
+    if (this.chatLog.length > 60) this.chatLog.shift();
+    try { this.transport?.broadcast?.(msg); } catch { /* chat must not break net */ }
+    try { this.handlers.onChatMessage?.({ ...msg }); } catch { /* ignore */ }
+    return true;
+  }
+
+  /** Send a chat message (host or connected guest). */
+  sendChat(rawText) {
+    const text = sanitizeChatText(rawText);
+    if (!text) return false;
+    if (this.role === 'host') return this._acceptChat(this.hostId, text);
+    if (this.role !== 'guest' || this.phase !== 'connected') return false;
+    const now = Date.now();
+    if (now - this._chatLastSent < 250) return false;
+    this._chatLastSent = now;
+    this.transport?.send?.({ t: 'CHAT', text });
+    return true;
+  }
+
+  _onChatFromHost(raw) {
+    const msg = this._sanitizeChatMessage(raw);
+    if (!msg) return;
+    this.chatLog.push(msg);
+    if (this.chatLog.length > 60) this.chatLog.shift();
+    try { this.handlers.onChatMessage?.({ ...msg }); } catch { /* ignore */ }
+  }
+
+  _setChatHistory(rawList) {
+    const list = Array.isArray(rawList) ? rawList.map((m) => this._sanitizeChatMessage(m)).filter(Boolean) : [];
+    this.chatLog = list.slice(-60);
+    try { this.handlers.onChatHistory?.(this.chatLog.map((m) => ({ ...m }))); } catch { /* ignore */ }
   }
 
   // ------------------------------------------------------------ gifts
@@ -1096,6 +1189,7 @@ export class MultiplayerController {
         this.selfId = String(msg.selfId || '');
         this.hostId = String(msg.hostId || '');
         this._setGuestWorld(msg.world);
+        this._setChatHistory(msg.chat);
         this.phase = 'connected';
         this.answerCode = '';
         this.error = '';
@@ -1132,6 +1226,10 @@ export class MultiplayerController {
       }
       case 'CARRY_CLEARED': {
         this.handlers.onCarryCleared?.(msg);
+        break;
+      }
+      case 'CHAT': {
+        this._onChatFromHost(msg);
         break;
       }
       case 'GIFT_OFFER': {
@@ -1224,6 +1322,9 @@ export class MultiplayerController {
     this.busy = false;
     this.peers.clear();
     this.world = null;
+    this.chatLog = [];
+    this._chatCooldown.clear();
+    this._chatLastSent = 0;
     this._tickAcc = 0;
     this._giftAcc = 0;
     this._joinToken += 1;
@@ -1237,6 +1338,7 @@ export class MultiplayerController {
     if (hadHoodie) {
       try { this.handlers.onSelfHoodieChange?.(null); } catch { /* ignore */ }
     }
+    try { this.handlers.onChatClear?.(); } catch { /* ignore */ }
     if (prev !== 'offline') this.handlers.onRoleChange?.('offline', prev);
   }
 

@@ -534,6 +534,14 @@ export class PlayerController {
     if (ceil != null && sp > 1e-4) {
       desired = Math.min(desired, Math.max(0.4, (ceil - CAM_PAD - ty) / sp));
     }
+    // Looking up (negative pitch) lowers the camera below the player. Keep it
+    // above the floor the player stands on so upward views never clip through
+    // the ground; the view direction (lookAt target) still reaches -camPitch.
+    if (sp < -1e-4) {
+      const minY = this.y + 0.24;
+      const maxT = (minY - ty) / sp;
+      if (Number.isFinite(maxT) && maxT > 0) desired = Math.min(desired, maxT);
+    }
     desired = Math.max(0.3, desired);
 
     let hitT = desired;

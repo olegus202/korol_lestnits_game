@@ -211,6 +211,31 @@ kbd {
 .controls-hint kbd { height: 19px; min-width: 20px; padding: 0 5px; font-size: 9px; background: rgba(22, 26, 34, 0.78); }
 .controls-hint.is-hidden { display: none; }
 
+/* multiplayer chat (HUD) */
+.hud .mp-chat { pointer-events: auto; position: absolute; left: 16px; top: 96px; width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 6px; z-index: 14; }
+.mp-chat__toggle { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 11px; border: 1px solid var(--line); background: rgba(12, 15, 21, .84); color: #dfe6f0; font: 700 11px/1 var(--font-body); cursor: pointer; backdrop-filter: blur(10px); box-shadow: 0 6px 18px rgba(0, 0, 0, .28); }
+.mp-chat__toggle:hover { border-color: rgba(255, 207, 74, .5); color: #fff; }
+.mp-chat__unread { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--yellow); color: #241a00; font: 800 10px/1 var(--font-body); }
+.mp-chat__chev { font-size: 10px; opacity: .7; transition: transform .15s ease; }
+.mp-chat:not(.is-collapsed) .mp-chat__chev { transform: rotate(180deg); }
+.mp-chat__body { display: flex; flex-direction: column; gap: 6px; padding: 9px; border-radius: 14px; background: rgba(10, 13, 19, .84); border: 1px solid var(--line); backdrop-filter: blur(12px); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.mp-chat.is-collapsed .mp-chat__body { display: none; }
+.mp-chat__log { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; overscroll-behavior: contain; font: 600 11.5px/1.35 var(--font-body); color: #d9e1ec; scrollbar-width: thin; }
+.mp-chat__log::-webkit-scrollbar { width: 6px; }
+.mp-chat__log::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 99px; }
+.mp-chat__line { display: flex; align-items: flex-start; gap: 6px; word-break: break-word; }
+.mp-chat__swatch { width: 10px; height: 10px; flex: 0 0 10px; margin-top: 3px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .45); box-shadow: 0 0 0 2px rgba(0, 0, 0, .3); }
+.mp-chat__swatch.is-host { background: #f5f2ea; }
+.mp-chat__name { flex: 0 0 auto; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 800; color: #c9defa; }
+.mp-chat__name.is-host { color: #ffe08a; }
+.mp-chat__text { min-width: 0; color: #eef2f8; }
+.mp-chat__empty { color: #8792a3; font-weight: 600; }
+.mp-chat__form { display: flex; gap: 6px; }
+.mp-chat__input { flex: 1 1 auto; min-width: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: #0c1016; color: #fff; font: 600 12px/1.25 var(--font-body); outline: none; }
+.mp-chat__input:focus { border-color: rgba(255, 207, 74, .65); box-shadow: 0 0 0 3px rgba(255, 207, 74, .12); }
+.mp-chat__send { padding: 7px 10px; font-size: 11px; }
+.mp-chat.is-disabled .mp-chat__form { opacity: .55; pointer-events: none; }
+
 /* ============================== STAIRS HUD ============================== */
 .stairs-hud { position: absolute; top: 86px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 16px); padding: 9px 14px 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(14px); text-align: center; box-shadow: 0 8px 28px rgba(0,0,0,.25); }
 .stairs-hud__title { font: 700 9.5px/1 var(--font-body); letter-spacing: .2em; color: var(--muted); margin-bottom: 7px; }
@@ -829,6 +854,11 @@ button, .upgrade-card, .inv-slot, .pause-tab { touch-action: manipulation; }
 .touch-device .net-code { font-size: 10.5px; }
 .touch-device .net-room-input { font-size: 16px; }
 .touch-device .net-room-code { font-size: 21px; }
+.touch-device .mp-chat { left: calc(8px + var(--sal)); top: calc(62px + var(--sat)); width: min(260px, 64vw); }
+.touch-device .mp-chat__log { max-height: 96px; }
+.touch-device .mp-chat__input { font-size: 16px; min-height: 38px; }
+.touch-device .mp-chat__send { min-height: 38px; }
+.touch-device .mp-chat__toggle { min-height: 36px; }
 .touch-device .gift-head h2 { font-size: 19px; }
 .touch-device .gift-layout { grid-template-columns: 1fr; gap: 8px; }
 .touch-device .gift-card, .touch-device .gift-section { padding: 11px 12px; border-radius: 13px; }

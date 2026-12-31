@@ -64,7 +64,9 @@ export const PLAYER = {
   gravity: 16,
   safeMinX: -8.35, safeMaxX: 8.35, safeMinZ: -8.35, safeMaxZ: 8.35,
   spawn: { x: 0, y: 0, z: 2.6, yaw: Math.PI, camYaw: 0 },
-  camera: { distance: 5.4, height: 1.52, defaultPitch: 0.27, minPitch: 0.03, maxPitch: 0.9, fov: 62 },
+  // minPitch negative: the third-person camera can drop below the player and
+  // look upward up to ~45° (Math.PI / 4); maxPitch keeps the top-down orbit.
+  camera: { distance: 5.4, height: 1.52, defaultPitch: 0.27, minPitch: -Math.PI / 4, maxPitch: 0.9, fov: 62 },
 };
 
 export const UPGRADE_DEFS = {

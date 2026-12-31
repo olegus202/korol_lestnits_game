@@ -10,9 +10,10 @@ import MANIFEST from './generated/assets.js';
 import { preloadAssets } from './assets.js';
 import {
   FIELD, ZONES, RARITIES, PLAYER, FLOORS, UPGRADE_DEFS, UPGRADE_KEYS, WORKER,
-  STAIRS, BIOLOGY_CLASS, getRarity, getZoneByZ,
+  STAIRS, BIOLOGY_CLASS, SETTINGS_KEY, getRarity, getZoneByZ,
 } from './core/constants.js';
 import { EventBus } from './core/events.js';
+import { loadJSON } from './core/storage.js';
 import { AudioManager } from './core/audio.js';
 import { getUpgradeLevel, getStrength, getStrengthOverride, formatMoney } from './core/rules.js';
 import { GameState } from './game/state.js';
@@ -33,6 +34,8 @@ import { IntroController } from './ui/intro.js';
 import { Hud } from './ui/hud.js';
 import { Menus } from './ui/menus.js';
 import { BioQuizUI } from './ui/bioQuiz.js';
+import { MultiplayerChat } from './ui/chat.js';
+import { PerformanceOptimizer, guessLowEndDevice } from './core/PerformanceOptimizer.js';
 
 const $id = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -48,6 +51,7 @@ let field = null, stairs = null, entrance = null, upgrades = null;
 let biology = null, bioQuiz = null;
 let mp = null, remotePlayers = null;
 let mpName = 'Игрок';
+let perf = null, chat = null;
 
 let started = false;
 let caughtLock = false;
@@ -310,6 +314,10 @@ function onNetRoleChange(role) {
   field.setNetworkMode('local');
   // Host stays in the plain white shirt; guests wear their assigned hoodie.
   try { character?.setHoodie?.(role === 'guest' ? (mp?.selfHoodie || null) : null); } catch { /* ignore */ }
+  if (chat) {
+    chat.setVisible(role !== 'offline');
+    if (role === 'offline') chat.clear();
+  }
   remotePlayers?.clear();
   currentSlot = null;
   if (started) {
@@ -414,8 +422,17 @@ function createMultiplayer() {
   mp = new MultiplayerController({
     getProfile: getNetProfile,
     handlers: {
-      onRoomChange: (ui) => { try { menus?.setNetworkState(ui); } catch { /* UI must not break net */ } },
+      onRoomChange: (ui) => {
+        try { menus?.setNetworkState(ui); } catch { /* UI must not break net */ }
+        try {
+          chat?.setVisible(ui.role !== 'offline');
+          chat?.setEnabled(ui.role !== 'offline' && (ui.role === 'host' || ui.phase === 'connected'));
+        } catch { /* chat must not break net */ }
+      },
       onNotice: (text, kind) => { try { hud?.toast(text, kind || 'info', 3800); } catch { /* ignore */ } },
+      onChatMessage: (msg) => { try { chat?.addMessage(msg); } catch { /* ignore */ } },
+      onChatHistory: (list) => { try { chat?.setHistory(list); } catch { /* ignore */ } },
+      onChatClear: () => { try { chat?.clear(); } catch { /* ignore */ } },
       onRoleChange: onNetRoleChange,
       onSelfHoodieChange: (key) => {
         try { character?.setHoodie?.(mp?.role === 'guest' ? (key || null) : null); } catch { /* ignore */ }
@@ -555,18 +572,20 @@ function applySettings(s) {
   const w = Math.max(1, window.innerWidth);
   const h = Math.max(1, window.innerHeight);
   const dpr = window.devicePixelRatio || 1;
-  let pr;
-  if (s.quality === 'high') pr = Math.min(dpr, 2);
-  else if (s.quality === 'medium') pr = Math.min(dpr, 1.25);
-  else pr = Math.min(dpr, 0.9);
-  pr = Math.max(0.65, pr);
+  let basePR;
+  if (s.quality === 'high') basePR = Math.min(dpr, 2);
+  else if (s.quality === 'medium') basePR = Math.min(dpr, 1.25);
+  else basePR = Math.min(dpr, 0.9);
+  basePR = Math.max(0.65, basePR);
+  // Dynamic resolution from the weak-device optimizer (applies on top of DPR).
+  const pr = Math.max(0.4, basePR * (perf ? perf.scale : 1));
   renderer.setPixelRatio(pr);
   renderer.setSize(w, h, false);
   if (composer) {
     composer.setPixelRatio(pr);
     composer.setSize(w, h);
   }
-  useBloom = s.quality === 'high';
+  useBloom = s.quality === 'high' && !(perf && perf.bloomOff);
   if (bloomPass) bloomPass.enabled = useBloom;
   if (camera) { camera.aspect = w / h; camera.updateProjectionMatrix(); }
   if (hud) hud.setControlsVisible(s.hints !== false);
@@ -1087,6 +1106,13 @@ function onKeyDown(ev) {
   }
   if (!canGameplayInput() || caughtLock) return;
 
+  // Enter opens multiplayer chat and focuses the input (Esc closes it).
+  if ((code === 'Enter' || code === 'NumpadEnter') && mp && mp.role !== 'offline' && chat?.canFocus()) {
+    ev.preventDefault();
+    chat.openAndFocus();
+    return;
+  }
+
   // Do not let Space/Enter re-trigger a previously clicked HUD control.
   const ae = document.activeElement;
   if (ae && ae !== document.body && typeof ae.blur === 'function' && !isTypingTarget(ae)) {
@@ -1242,6 +1268,10 @@ function bindInput() {
 // ---------------------------------------------------------------- frame loop
 let lastFrameAt = 0;
 let lastWatchdogAt = 0;
+let visualFrame = 0;
+let lowPowerFieldDt = 0;
+let lowPowerStairsDt = 0;
+let lowPowerEntranceDt = 0;
 
 /** Update remote player avatars from the latest network world. */
 function syncMultiplayerVisuals(dt) {
@@ -1325,13 +1355,44 @@ function frame(now) {
       lastStairsFloor = 0;
     }
 
-    hubWorld.update(simTime);
+    // Weak-device optimization: purely visual systems of distant rooms are
+    // updated at a reduced rate; gameplay collisions and movement stay exact.
+    const perfLow = Boolean(perf && perf.lowPower);
+    visualFrame += 1;
+    if (!perfLow || (visualFrame & 1) === 0) hubWorld.update(simTime);
     field.update(dt, simTime);
-    stairs.update(dt, simTime, currentLocation === 'stairs');
+    if (!perfLow || currentLocation === 'stairs') {
+      stairs.update(dt, simTime, currentLocation === 'stairs');
+      lowPowerStairsDt = 0;
+    } else {
+      lowPowerStairsDt += dt;
+      if ((visualFrame % 3) === 0 || lowPowerStairsDt >= 0.14) {
+        stairs.update(Math.min(0.2, lowPowerStairsDt), simTime, false);
+        lowPowerStairsDt = 0;
+      }
+    }
     biology?.update(dt, simTime, currentLocation === 'stairs');
-    entrance.update(dt, simTime);
+    if (!perfLow || currentLocation === 'entrance') {
+      entrance.update(dt, simTime);
+      lowPowerEntranceDt = 0;
+    } else {
+      lowPowerEntranceDt += dt;
+      if ((visualFrame % 3) === 0 || lowPowerEntranceDt >= 0.14) {
+        entrance.update(Math.min(0.2, lowPowerEntranceDt), simTime);
+        lowPowerEntranceDt = 0;
+      }
+    }
     currentKiosk = upgrades.update(dt, simTime, currentLocation === 'upgrades');
-    fieldScene.update(dt, simTime);
+    if (!perfLow) {
+      fieldScene.update(dt, simTime);
+      lowPowerFieldDt = 0;
+    } else {
+      lowPowerFieldDt += dt;
+      if ((visualFrame % 3) === 0 || lowPowerFieldDt >= 0.14) {
+        fieldScene.update(Math.min(0.2, lowPowerFieldDt), simTime);
+        lowPowerFieldDt = 0;
+      }
+    }
   }
 
   setWorldVisibility();
@@ -1349,6 +1410,12 @@ function frame(now) {
   if (useBloom && composer) composer.render(dt);
   else renderer.render(scene, camera);
 
+  // Adaptive resolution / bloom for weak devices (measures active frames).
+  if (perf) {
+    const ev = perf.sample(rawDt, { measure: active });
+    if (ev && ev.changed) applySettings(settings);
+  }
+
   // Periodic autosave (state mutations also save immediately).
   if (active && simTime - savedAt > 12) {
     savedAt = simTime;
@@ -1365,6 +1432,7 @@ function handlePauseButton() {
 function handlePauseChange(paused) {
   resetInputState();
   if (paused) {
+    try { chat?.closeInput(); } catch { /* ignore */ }
     pendingRelock = false;
     if (document.pointerLockElement) document.exitPointerLock();
   } else {
@@ -1463,6 +1531,8 @@ function installDebugHooks() {
         biology: biology ? biology.debugState() : null,
         maze: getMazeLayout(),
         music: audio?.musicInfo ? audio.musicInfo() : null,
+        perf: perf ? perf.debug() : null,
+        chat: chat ? chat.debugState() : null,
       };
     },
   };
@@ -1476,11 +1546,16 @@ async function boot() {
     usingTouch = true;
     setTouchUi(true);
   }
-  // Renderer with graceful WebGL failure message.
+  // Renderer with graceful WebGL failure message. On likely weak devices (or
+  // when the saved quality is "low") skip MSAA and scene-heavy decorations up
+  // front; the optimizer will further lower resolution/bloom if needed.
+  let savedSettings = {};
+  try { savedSettings = loadJSON(SETTINGS_KEY, {}) || {}; } catch { savedSettings = {}; }
+  const lowEndGuess = guessLowEndDevice() || savedSettings.quality === 'low';
   try {
     renderer = new THREE.WebGLRenderer({
       canvas: $id('game-canvas'),
-      antialias: true,
+      antialias: !lowEndGuess,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
@@ -1493,6 +1568,7 @@ async function boot() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.setClearColor(0x0a0c10, 1);
+  perf = new PerformanceOptimizer(renderer, { lowEndGuess });
   renderer.domElement.addEventListener('webglcontextlost', (ev) => {
     ev.preventDefault();
     showFatal('WebGL-контекст потерян. Перезагрузи страницу (F5).', '');
@@ -1500,7 +1576,7 @@ async function boot() {
 
   const w = Math.max(1, window.innerWidth);
   const h = Math.max(1, window.innerHeight);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.max(0.45, Math.min(window.devicePixelRatio || 1, 2) * perf.scale));
   renderer.setSize(w, h, false);
 
   scene = new THREE.Scene();
@@ -1521,9 +1597,9 @@ async function boot() {
     bloomPass = null;
   }
 
-  // ---- static 3D world
+  // ---- static 3D world (low-detail decorations on weak devices)
   hubWorld = buildHubWorld(scene);
-  fieldScene = buildFieldScene(scene);
+  fieldScene = buildFieldScene(scene, { lowDetail: lowEndGuess || perf.lowPower });
   stairsScene = buildStairsScene(scene);
   character = createPlayerCharacter();
   scene.add(character.root);
@@ -1635,6 +1711,31 @@ async function boot() {
     },
   });
 
+  // In-game multiplayer chat HUD.
+  chat = new MultiplayerChat({
+    onSend: (text) => {
+      if (!mp) return false;
+      const ok = mp.sendChat(text);
+      if (!ok) {
+        try { hud?.toast('Сообщение не отправлено — проверь подключение или подожди секунду.', 'bad', 2200); } catch { /* ignore */ }
+      }
+      return ok;
+    },
+    onFocusChange: (focused) => {
+      resetInputState();
+      if (focused) {
+        pendingRelock = false;
+        if (document.pointerLockElement) {
+          unlockIntent = true;
+          document.exitPointerLock();
+        }
+      } else if (started) {
+        lastTime = performance.now();
+        pendingRelock = !usingTouch;
+        requestPointerLockSafe();
+      }
+    },
+  });
   createMultiplayer();
   // Background / stalled-tab watchdog. Browsers throttle or pause
   // requestAnimationFrame in hidden or occluded tabs; keep the multiplayer
